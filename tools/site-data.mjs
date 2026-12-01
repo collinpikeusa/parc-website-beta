@@ -289,6 +289,11 @@ export const PAGES = {
     desc: 'An online ham radio exam needs a second camera: how to place a phone or tablet so the examiners can see the candidate, both hands and the screen.',
     h1: 'Preparing Your Second Device',
   },
+  'pages/Online_Prep_Skills.html': {
+    title: 'Device Skills for an Online Ham Radio Exam',
+    desc: 'Zoom and device tasks to practice before an online ham radio exam: signing out, naming devices, disconnecting audio, the rear camera, rotation and a clear desktop.',
+    h1: 'Device Skills to Practice',
+  },
   'pages/Online_Protocol.html': {
     title: 'Online Ham Radio Exam Day Procedure on Zoom',
     desc: 'What happens during an online ham radio exam on Zoom: check-in, identification, the room scan, screen sharing and the examination itself.',
