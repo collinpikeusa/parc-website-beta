@@ -812,6 +812,11 @@ a.dropbtn--team:focus-visible {
    at most one quiet one beside it. The exam-type pages used to stop dead, or send
    the candidate back to the start of the instructions. */
 .callout--next { margin: var(--sp-6) 0 var(--sp-5); }
+/* Reassurance from the exam team (owner, 2026-12-06): the information box with a
+   green edge, so it reads as support rather than a rule or a warning. */
+.callout--assure { margin: var(--sp-6) 0; border-left-color: var(--good, #1C6340); }
+.callout--assure p { margin: 0 0 var(--sp-3); }
+.callout--assure p:last-child { margin-bottom: 0; }
 .callout--next p { margin: 0 0 var(--sp-3); }
 .callout--next .callout__actions { display: flex; flex-wrap: wrap; gap: var(--sp-3); margin: var(--sp-4) 0 0; }
 
