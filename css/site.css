@@ -964,10 +964,17 @@ a.dropbtn--team:focus-visible {
 .ve-file__page canvas { display: block; width: 100%; height: 100%; }
 
 /* ---------- schedule page ------------------------------------------------ */
+/* Full width with the explanation beside the form, so the box reads as the
+   schedule's entry point rather than a narrow form, and takes less height. */
 .age-gate {
-  max-width: 34rem; margin: var(--sp-6) auto;
+  margin: var(--sp-6) 0;
   padding: var(--sp-5); background: var(--surface-2);
   border: 1px solid var(--line); border-radius: var(--radius);
+  display: grid; gap: var(--sp-2) var(--sp-6);
+}
+@media (min-width: 48rem) {
+  .age-gate { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: center; }
+  .age-gate__safe { margin-bottom: 0; }
 }
 .age-gate h2 { margin-top: 0; font-size: var(--step-1); }
 .age-gate__fields { display: flex; flex-wrap: wrap; gap: var(--sp-3); border: 0; padding: 0; margin: 0 0 var(--sp-3); }
