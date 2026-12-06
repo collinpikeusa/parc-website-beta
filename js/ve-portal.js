@@ -8,7 +8,11 @@
  *   Team Lead  + Session Board (every applicant's time, score and result for a
  *              session, with flags and a Verify step) and the PARC Phonebook.
  *   Admin      + VE Manifest (add, edit, deactivate VEs, roles, PINs,
- *              accreditation dates) and VE Page-Out.
+ *              accreditation dates, exceptions) and VE Page-Out.
+ *
+ * An applicant's FRN and PIN: Team Leads and up see them on the schedule. A
+ * VE gets them only for the applicant they Load (exam.ids, today's bookings
+ * only, every lookup logged).
  *
  * Data goes through one function, call(action, data). With data-api set on
  * <main> it posts to the Google Apps Script web app (apps-script/Code.gs),
@@ -236,7 +240,9 @@
       case 'alert.needves':   return ['Sent /needves', [r.date, r.slot].filter(Boolean).join(' ')];
       case 'calendar.suspend': return ['Pushed next available', r.choice === 'day' ? 'DAY' : r.choice + ' h'];
       case 'calendar.resume': return ['Cleared next available push', ''];
-      case 'manifest.save':   return [r.originalCall ? 'Edited VE' : 'Added VE to manifest', [v.call, v.name, v.role, v.status, r.pin ? 'PIN changed' : ''].filter(Boolean).join(' · ')];
+      case 'manifest.save':   return [r.originalCall ? 'Edited VE' : 'Added VE to manifest', [v.call, v.name, v.role, v.status, v.exception ? 'Exception' : '', r.pin ? 'PIN changed' : ''].filter(Boolean).join(' · ')];
+      case 'manifest.sendpin': return ['Emailed new PIN', String(r.call || '').toUpperCase()];
+      case 'exam.ids':        return ['Opened FRN and PIN', (r.applicant || '') + ' · booking ' + r.bookingId];
       case 'pageout.send':    return ['Sent page-out', [p.date, p.time, 'need ' + p.need, (p.recipients || []).length + ' VEs', (p.channels || []).join('/')].join(' · ')];
       case 'replacement.create': return ['Created REPLACEMENT exam', r.forName];
       case 'replacement.cancel': return ['Canceled REPLACEMENT exam', r.id];
@@ -299,7 +305,7 @@
     function ve(call, name, role, status, vecs, exp, tz, n) {
       return { call: call, name: name, role: role, status: status, vecs: vecs, expires: exp, tz: tz,
         phone: '(334) 555-01' + String(n).padStart(2, '0'), email: call.toLowerCase() + '@example.org',
-        telegram: '@' + call.toLowerCase(), notes: '', hasPin: status !== 'Candidate', added: past };
+        telegram: '@' + call.toLowerCase(), notes: '', hasPin: n !== 18, added: past, exception: '', onRoster: true, rosterVe: status !== 'Inactive' };
     }
     var manifest = [
       ve('KD0XAA', 'Sample Admin', 'Admin', 'Active', ['ARRL', 'W5YI'], later, 'Central', 10),
@@ -310,7 +316,7 @@
       ve('KD0XAF', 'Sample VE Fran', 'VE', 'Active', ['W5YI'], past, 'Pacific', 15),
       ve('KD0XAG', 'Sample VE Gus', 'VE', 'Active', ['ARRL'], later, 'Central', 16),
       ve('KD0XAH', 'Sample VE Hana', 'VE', 'Active', ['ARRL', 'Laurel'], soon, 'Eastern', 17),
-      ve('KD0XAI', 'Sample VE Ian', 'VE', 'Candidate', [], '', 'Central', 18),
+      ve('KD0XAI', 'Sample VE Ian', 'VE', 'Active', [], '', 'Central', 18),
       ve('KD0XAJ', 'Sample VE Jo', 'VE', 'Inactive', ['ARRL'], past, 'Central', 19)
     ];
     manifest[5].notes = 'Renewal paperwork sent.';
@@ -468,7 +474,7 @@
       });
       list.sort(function (a, c) { return a.start < c.start ? -1 : 1; });
       return { ok: true, bookings: list.map(function (b) {
-        if (!lead) { delete b.phone; delete b.email; }   // applicant contact details: Team Lead and up
+        if (!lead) { delete b.phone; delete b.email; delete b.frn; delete b.pin; }   // Team Lead and up (a VE: exam.ids on Load)
         return b;
       }) };
     }
@@ -663,6 +669,20 @@
       demoNeed('Admin');
       return { ok: true, manifest: db.manifest.map(function (v) { return Object.assign({}, v, { sessions90: sessions90(db, v.call) }); }) };
     }
+    if (action === 'exam.ids') {
+      var eb = db.bookings.filter(function (b) { return b.id === d.bookingId; })[0];
+      if (!eb) throw new Error('That booking was not found.');
+      if (rank(me.role) < 1 && eb.date !== centralDate()) throw new Error('FRN and PIN open only for an applicant booked today.');
+      return { ok: true, frn: eb.frn, pin: eb.pin };
+    }
+    if (action === 'manifest.sendpin') {
+      demoNeed('Admin');
+      var sp = db.manifest.filter(function (x) { return x.call === d.call; })[0];
+      if (!sp) throw new Error(d.call + ' is not on the manifest.');
+      if (sp.status === 'Inactive') throw new Error(d.call + ' is Inactive. Reactivate them first.');
+      sp.hasPin = true; demoSave(db);
+      return { ok: true, sentTo: sp.email.charAt(0) + '***@e***.org' };
+    }
     if (action === 'manifest.save') {
       demoNeed('Admin');
       var v = d.ve, j = db.manifest.findIndex(function (x) { return x.call === (d.originalCall || v.call); });
@@ -670,6 +690,8 @@
       if (d.originalCall === me.call && v.role !== 'Admin') throw new Error('You cannot remove your own Admin role.');
       var keep = j >= 0 ? db.manifest[j] : { added: centralDate(), hasPin: false };
       var next = Object.assign({}, keep, v);
+      if (v.status === 'Candidate') next.status = 'Active';
+      next.exception = v.exception ? keep.exception || me.call + ' ' + centralDate() : '';
       if (d.pin) next.hasPin = true;
       if (j >= 0) db.manifest[j] = next; else db.manifest.push(next);
       demoSave(db); return { ok: true };
@@ -1311,7 +1333,9 @@
           (b.status === 'In progress' ? ' <span class="vp-mini-status">' + esc(b.ve === (me && me.call) ? 'you' : b.ve) + '</span>' : '') +
           '<span class="vp-sub">' + [b.callsign ? '<span class="mono">' + esc(b.callsign) + '</span>' : 'No call sign', esc(where)].filter(Boolean).join(' · ') + '</span></td>' +
         '<td data-label="Exam">' + (b.exams.length ? examBadges(b.exams) : '<span class="dash-tag">—</span>') + '</td>' +
-        '<td data-label="FRN · PIN" class="mono vp-col-x">' + esc(b.frn || '—') + '<span class="vp-sub">PIN ' + esc(b.pin || '—') + '</span></td>' +
+        '<td data-label="FRN · PIN" class="mono vp-col-x">' + (b.frn === undefined && b.pin === undefined && !b.replacement
+          ? '<span class="dash-tag">Shown on Load</span>'
+          : esc(b.frn || '—') + '<span class="vp-sub">PIN ' + esc(b.pin || '—') + '</span>') + '</td>' +
         '<td data-label="SQ · Age" class="vp-col-x">' + (b.sq ? esc(sqText(b.sq)) : '<span class="vp-sqtag is-needed">SQ Needed</span>') +
           '<span class="vp-sub mono">Age ' + esc(ageOut(b.age)) + '</span></td>' +
         '<td data-label="Status" class="vp-col-s">' + st + '</td>' +
@@ -1364,6 +1388,13 @@
     el.examRoom.value = el.myRoom.value; ws.examRoom = el.myRoom.value;
     syncExam(); saveWs(); renderMeta(); renderSchedule(); loadObs(); assignMe(); applyLayout();
     logEvent('load', 'Loaded applicant', b.name + ' · ' + x + ' · ' + sessionLabel(b.session) + ' ' + centralClock(b.start));
+    if (b.frn === undefined && b.pin === undefined && b.id && !b.replacement) {
+      // A VE: the FRN and PIN come only for the applicant being examined.
+      call('exam.ids', { bookingId: b.id, applicant: b.name }).then(function (res) {
+        if (ws.bookingId !== b.id || !ws.meta) return;
+        ws.meta.frn = res.frn; ws.meta.pin = res.pin; saveWs(); renderMeta();
+      }).catch(function (err) { say(el.status, 'FRN and PIN: ' + err.message, 'error'); });
+    }
     say(el.status, 'Loaded ' + b.name + ', ' + x + ' ' + EXAMS[x].name + ', ' + sessionLabel(b.session) + '.' +
       (b.exams.length > 1 ? ' Booked for ' + b.exams.join(', ') + ': save each element as its own exam.' : ''), 'ok');
   }
@@ -2248,7 +2279,7 @@
       tile('Active VEs', cnt(function (v) { return v.status === 'Active'; }), 'ok') +
       tile('Team Leads', cnt(function (v) { return live(v) && v.role === 'Team Lead'; })) +
       tile('Admins', cnt(function (v) { return live(v) && v.role === 'Admin'; })) +
-      tile('Candidates', cnt(function (v) { return v.status === 'Candidate'; })) +
+      tile('Exceptions', cnt(function (v) { return live(v) && v.exception; })) +
       tile('Expiring ≤ 60 days', expiring, expiring ? 'alert' : '') +
       tile('Expired', expired, expired ? 'alert' : '') +
       tile('No PIN', cnt(function (v) { return live(v) && !v.hasPin; }));
@@ -2267,7 +2298,8 @@
         '<td data-label="Call sign" class="call">' + esc(v.call) + '</td>' +
         '<td data-label="Name">' + esc(v.name) + (v.notes ? ' <span class="dash-tag" title="' + esc(v.notes) + '">📝</span>' : '') + '</td>' +
         '<td data-label="Role">' + roleBadge(v.role) + '</td>' +
-        '<td data-label="Status">' + statusPill(v.status) + '</td>' +
+        '<td data-label="Status">' + statusPill(v.status) +
+          (v.exception ? ' <span class="dash-tag" title="Kept active whatever VE Roster says. Granted by ' + esc(v.exception) + '">Exception</span>' : '') + '</td>' +
         '<td data-label="VECs">' + esc((v.vecs || []).join(', ') || '—') + '</td>' +
         '<td data-label="Expires">' + expiryCell(v) + '</td>' +
         '<td data-label="Sessions" class="num">' + (v.sessions90 || 0) + '</td>' +
@@ -2296,6 +2328,18 @@
     $('vp-ve-notes').value = v ? v.notes || '' : '';
     $('vp-ve-pin').value = '';
     $('vp-ve-pin').placeholder = v && v.hasPin ? 'PIN is set' : 'Required to sign in';
+    // Newer controls (ve-portal.html in VE_Scripts); the dialog works without them.
+    var exc = $('vp-ve-exception'), sendPin = $('vp-ve-sendpin'), note = $('vp-ve-roster-note');
+    if (exc) {
+      exc.checked = !!(v && v.exception);
+      $('vp-ve-exception-row').hidden = false;
+      $('vp-ve-exception-by').textContent = v && v.exception ? ' Granted by ' + v.exception + '.' : '';
+    }
+    if (sendPin) sendPin.hidden = !(v && v.status !== 'Inactive');
+    var fromRoster = !!(v && v.onRoster);
+    if (note) note.hidden = !fromRoster;
+    ['vp-ve-phone', 'vp-ve-email', 'vp-ve-expires'].forEach(function (id) { $(id).readOnly = fromRoster; });
+    document.querySelectorAll('input[name="vp-ve-vec"]').forEach(function (c) { c.disabled = fromRoster && c.value !== 'GLAARG'; });
     say($('vp-ve-status-msg'), '');
     veDlg.showModal();
     $(v ? 'vp-ve-name' : 'vp-ve-call').focus();
@@ -2308,14 +2352,18 @@
     var v = manifest.filter(function (x) { return x.call === c; })[0]; if (!v) return;
     if (b.hasAttribute('data-edit')) { openVe(v); return; }
     var to = v.status === 'Inactive' ? 'Active' : 'Inactive';
+    // VE Roster does not count them as a VE: the hourly update would undo a plain Reactivate.
+    var needsException = to === 'Active' && v.rosterVe === false && !v.exception && v.role === 'VE';
     ask(to === 'Inactive' ? 'Deactivate ' + v.call + '?' : 'Reactivate ' + v.call + '?',
       to === 'Inactive'
         ? '<p>' + esc(v.name) + ' will no longer be able to sign in, will drop off page-outs, and will show as inactive in the phonebook. Their past results are kept.</p>'
-        : '<p>' + esc(v.name) + ' will be able to sign in again and will receive page-outs.</p>',
-      to === 'Inactive' ? 'Deactivate' : 'Reactivate'
+        : '<p>' + esc(v.name) + ' will be able to sign in again and will receive page-outs.</p>' +
+          (needsException ? '<p>The VE Roster does not list ' + esc(v.call) + ' as an active, credentialed VE, so they are reactivated with an Exception. ' +
+            'The hourly update from VE Roster then leaves them active until an Admin removes the Exception.</p>' : ''),
+      to === 'Inactive' ? 'Deactivate' : needsException ? 'Reactivate with Exception' : 'Reactivate'
     ).then(function (ok) {
       if (!ok) return;
-      call('manifest.save', { originalCall: v.call, ve: Object.assign({}, v, { status: to }) }).then(loadManifest)
+      call('manifest.save', { originalCall: v.call, ve: Object.assign({}, v, { status: to, exception: needsException || !!v.exception }) }).then(loadManifest)
         .catch(function (err) { ask('Could not save', '<p>' + esc(err.message) + '</p>', 'Close', true); });
     });
   });
@@ -2334,17 +2382,31 @@
       call: callSign, name: $('vp-ve-name').value.trim(), role: $('vp-ve-role').value, status: $('vp-ve-status').value,
       vecs: Array.prototype.map.call(document.querySelectorAll('input[name="vp-ve-vec"]:checked'), function (c) { return c.value; }),
       expires: $('vp-ve-expires').value, tz: $('vp-ve-tz').value, phone: $('vp-ve-phone').value.trim(),
-      email: email, telegram: tg && tg[0] !== '@' ? '@' + tg : tg, notes: $('vp-ve-notes').value.trim()
+      email: email, telegram: tg && tg[0] !== '@' ? '@' + tg : tg, notes: $('vp-ve-notes').value.trim(),
+      exception: !!($('vp-ve-exception') && $('vp-ve-exception').checked)
     };
     say(msg, 'Saving…');
     call('manifest.save', { originalCall: editing, ve: ve, pin: pin || null }).then(function () {
       veDlg.close(); loadManifest();
     }).catch(function (err) { say(msg, err.message, 'error'); });
   });
+  if ($('vp-ve-sendpin')) $('vp-ve-sendpin').addEventListener('click', function () {
+    var c = editing, msg = $('vp-ve-status-msg'); if (!c) return;
+    ask('Email a new PIN to ' + c + '?',
+      '<p>A new PIN is made and emailed to the address on the VE Roster (or, for someone not on VE Roster, the email on this manifest). ' +
+      'Their current PIN stops working. No one else sees the new PIN.</p>', 'Email New PIN'
+    ).then(function (ok) {
+      if (!ok) return;
+      say(msg, 'Sending…');
+      call('manifest.sendpin', { call: c }).then(function (res) {
+        say(msg, 'A new PIN was emailed to ' + c + ' at ' + res.sentTo + '.', 'ok'); loadManifest();
+      }).catch(function (err) { say(msg, err.message, 'error'); });
+    });
+  });
   $('vp-man-export').addEventListener('click', function () {
-    var rows = [['Call sign', 'Name', 'Role', 'Status', 'VECs', 'Accreditation expires', 'Time zone', 'Phone', 'Email', 'Telegram', 'Sessions (90 days)', 'PIN set', 'Notes']];
+    var rows = [['Call sign', 'Name', 'Role', 'Status', 'Exception', 'VECs', 'Accreditation expires', 'Time zone', 'Phone', 'Email', 'Telegram', 'Sessions (90 days)', 'PIN set', 'Notes']];
     manifest.forEach(function (v) {
-      rows.push([v.call, v.name, v.role, v.status, (v.vecs || []).join('; '), v.expires, v.tz, v.phone, v.email, v.telegram, v.sessions90 || 0, v.hasPin ? 'Yes' : 'No', v.notes]);
+      rows.push([v.call, v.name, v.role, v.status, v.exception || '', (v.vecs || []).join('; '), v.expires, v.tz, v.phone, v.email, v.telegram, v.sessions90 || 0, v.hasPin ? 'Yes' : 'No', v.notes]);
     });
     download('PARC-VE-manifest-' + centralDate() + '.csv', csv(rows), 'text/csv');
   });
