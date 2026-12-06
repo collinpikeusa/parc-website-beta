@@ -222,7 +222,7 @@
   /* ===================================================== Activity Log (shared) */
   // Every change is recorded with the VE who made it. The server does this for
   // the live portal; the demo keeps the same log in this browser.
-  var READ_ONLY = { 'me': 1, 'history.list': 1, 'schedule.list': 1, 'results.list': 1, 'phonebook.list': 1, 'manifest.list': 1, 'pageout.list': 1,
+  var READ_ONLY = { 'me': 1, 'profile.get': 1, 'history.list': 1, 'schedule.list': 1, 'results.list': 1, 'phonebook.list': 1, 'manifest.list': 1, 'pageout.list': 1,
     'session.roster': 1, 'exam.crew': 1, 'obs.list': 1, 'calendar.status': 1, 'replacement.list': 1, 'retest.list': 1, 'activity.list': 1 };
   function auditText(a, r) {
     var rec = r.rec || {}, v = r.ve || {}, p = r.pageout || {}, sq = function (x) { return String(x || '').replace(/^OTHER:/, ''); };
@@ -243,6 +243,7 @@
       case 'calendar.resume': return ['Cleared next available push', ''];
       case 'manifest.save':   return [r.originalCall ? 'Edited VE' : 'Added VE to manifest', [v.call, v.name, v.role, v.status, v.exception ? 'Exception' : '', r.pin ? 'PIN changed' : ''].filter(Boolean).join(' · ')];
       case 'manifest.sendpin': return ['Emailed new PIN', String(r.call || '').toUpperCase()];
+      case 'profile.save':    return ['Edited own profile', ['tz', 'telegram'].filter(function (k) { return r[k] != null; }).concat(r.notify ? ['notifications'] : []).join(', ')];
       case 'exam.ids':        return ['Opened FRN and PIN', (r.applicant || '') + ' · booking ' + r.bookingId];
       case 'pageout.send':    return ['Sent page-out', [p.date, p.time, 'need ' + p.need, (p.recipients || []).length + ' VEs', (p.channels || []).join('/')].join(' · ')];
       case 'replacement.create': return ['Created REPLACEMENT exam', r.forName];
@@ -678,6 +679,18 @@
       if (rank(me.role) < 1 && eb.date !== centralDate()) throw new Error('FRN and PIN open only for an applicant booked today.');
       return { ok: true, frn: eb.frn, pin: eb.pin };
     }
+    if (action === 'profile.get' || action === 'profile.save') {
+      var mine = db.manifest.filter(function (x) { return x.call === me.call; })[0];
+      if (action === 'profile.save') {
+        if (d.tz != null) mine.tz = d.tz;
+        if (d.telegram != null) mine.telegram = d.telegram && d.telegram[0] !== '@' ? '@' + d.telegram : d.telegram;
+        if (d.notify) mine.notify = d.notify;
+        demoSave(db);
+      }
+      return { ok: true, profile: { call: mine.call, name: mine.name, role: mine.role, status: mine.status, tz: mine.tz, telegram: mine.telegram,
+        email: mine.email, mobile: mine.phone, home: '', hoip: '', onRoster: true, telegramLinked: true,
+        notify: mine.notify || NOTIFY_DEFAULT, priorities: ['Routine', 'Soon', 'Urgent'] } };
+    }
     if (action === 'history.list') {
       demoNeed('Admin');
       return { ok: true, history: (db.history || []).filter(function (x) { return x.call === d.call; }).reverse() };
@@ -827,6 +840,7 @@
     if (id === 'tab-pageout') { loadPageoutForm(); loadPageouts(); }
     if (id === 'tab-calendar') loadCalendar();
     if (id === 'tab-activity') loadActivity();
+    if (id === 'tab-profile') loadProfile();
   }
   tabs.forEach(function (t) {
     t.addEventListener('click', function () { selectTab(t); });
@@ -2214,6 +2228,50 @@
     else if (rank(me.role) >= 1) refreshBoardCount();
   }, 30000);
 
+  /* ========================================================= MY SETTINGS */
+  // Everyone's own time zone, Telegram username and notification settings
+  // (profile.get / profile.save). Contact details come from VE Roster.
+  var NOTIFY_DEFAULT = { telegram: 'all', email: 'all', sms: 'urgent', hoip: 'off' };
+  var NOTIFY_CHANNELS = [['telegram', 'Telegram'], ['email', 'Email'], ['sms', 'Text message'], ['hoip', 'HoIP call']];
+  var NOTIFY_CHOICES = [['all', 'All page-outs'], ['soon', 'Soon and Urgent'], ['urgent', 'Urgent only'], ['off', 'Off']];
+  function notifySummary(n) {
+    n = n || NOTIFY_DEFAULT;
+    var word = { all: 'All', soon: 'Soon and Urgent', urgent: 'Urgent only', off: 'Off' };
+    return NOTIFY_CHANNELS.map(function (c) { return c[1] + ': ' + (word[n[c[0]]] || word[NOTIFY_DEFAULT[c[0]]]); }).join(' · ');
+  }
+  function loadProfile() {
+    if (!$('vp-me-form')) return;
+    var st = $('vp-me-status');
+    call('profile.get').then(function (res) {
+      var p = res.profile || {};
+      $('vp-me-tag').textContent = p.call + ' · ' + p.role;
+      $('vp-me-facts').innerHTML = [['Name', p.name], ['Mobile (M)', p.mobile || '—'], ['Home (H)', p.home || '—'],
+        ['HoIP Ext', p.hoip || '—'], ['Email', p.email || '—']].map(function (f) {
+        return '<dt>' + esc(f[0]) + '</dt><dd>' + esc(f[1]) + '</dd>';
+      }).join('');
+      $('vp-me-tz').value = p.tz || 'Central';
+      $('vp-me-telegram').value = p.telegram || '';
+      var note = { telegram: p.telegramLinked ? '' : 'Open a private chat with the PARC bot to receive Telegram messages.',
+        email: p.email ? '' : 'No email address on the VE Roster.', sms: p.mobile ? '' : 'No mobile number on the VE Roster.',
+        hoip: p.hoip ? '' : 'No HoIP extension on the VE Roster.' };
+      $('vp-me-notify').innerHTML = NOTIFY_CHANNELS.map(function (c) {
+        var cur = (p.notify || NOTIFY_DEFAULT)[c[0]];
+        return '<div><label class="dash-label" for="vp-me-n-' + c[0] + '">' + c[1] + '</label>' +
+          '<select class="dash-input" id="vp-me-n-' + c[0] + '" data-channel="' + c[0] + '">' +
+          NOTIFY_CHOICES.map(function (o) { return '<option value="' + o[0] + '"' + (o[0] === cur ? ' selected' : '') + '>' + esc(o[1]) + '</option>'; }).join('') +
+          '</select>' + (note[c[0]] ? '<p class="dash-hint">' + esc(note[c[0]]) + '</p>' : '') + '</div>';
+      }).join('');
+    }).catch(function (err) { say(st, err.message, 'error'); });
+  }
+  if ($('vp-me-form')) $('vp-me-form').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var st = $('vp-me-status'), n = {};
+    qsa('#vp-me-notify select').forEach(function (sel) { n[sel.getAttribute('data-channel')] = sel.value; });
+    say(st, 'Saving…');
+    call('profile.save', { tz: $('vp-me-tz').value, telegram: $('vp-me-telegram').value.trim(), notify: n })
+      .then(function () { say(st, 'Saved.', 'ok'); }).catch(function (err) { say(st, err.message, 'error'); });
+  });
+
   /* =================================================== TEAM LEAD: phonebook */
   var contacts = [];
   function loadPhonebook() {
@@ -2365,6 +2423,10 @@
     }
     if (sendPin) sendPin.hidden = !(v && v.status !== 'Inactive');
     if ($('vp-ve-history')) $('vp-ve-history').hidden = !v;
+    if ($('vp-ve-notify-note')) {
+      $('vp-ve-notify-note').hidden = !v;
+      $('vp-ve-notify-note').textContent = v ? 'Notifications (set by the VE in My Settings): ' + notifySummary(v.notify) : '';
+    }
     // Roles: only below your own; never your own role or status; Inactive only for Gary and Collin.
     var self = !!(v && v.call === me.call);
     Array.prototype.forEach.call($('vp-ve-role').options, function (o) {
@@ -2538,7 +2600,8 @@
     if (!ch.length) { say(st, 'Choose at least one channel.', 'error'); return; }
     say(st, '');
     ask('Send this page-out?',
-      '<p>To <strong>' + r.length + ' VE' + (r.length === 1 ? '' : 's') + '</strong> by ' + esc(ch.join(', ').replace('sms', 'text')) + '. Messages cannot be recalled once sent.</p>' +
+      '<p>To <strong>' + r.length + ' VE' + (r.length === 1 ? '' : 's') + '</strong> by ' + esc(ch.join(', ').replace('sms', 'text').replace('hoip', 'HoIP call')) +
+        ', on whichever of these each VE accepts for ' + esc($('vp-po-urgency').value) + ' page-outs. Messages cannot be recalled once sent.</p>' +
       '<p class="vp-preview">' + esc(poMessage()) + '</p>', 'Send Page-Out'
     ).then(function (ok) {
       if (!ok) return;
@@ -2551,7 +2614,8 @@
       } }).then(function (res) {
         $('vp-po-send').disabled = false;
         say(st, (DEMO ? 'Demo: not actually sent. ' : '') + 'Page-out sent to ' + res.delivered + ' VE' + (res.delivered === 1 ? '' : 's') +
-          (res.skipped && res.skipped.length ? '. Not reached: ' + res.skipped.join(', ') : '.'), 'ok');
+          (res.skipped && res.skipped.length ? '. Not reached: ' + res.skipped.join(', ') : '.') +
+          (res.byPreference && res.byPreference.length ? ' By their own notification settings: ' + res.byPreference.join(', ') + '.' : ''), 'ok');
         loadPageouts();
       }).catch(function (err) { $('vp-po-send').disabled = false; say(st, err.message, 'error'); });
     });
