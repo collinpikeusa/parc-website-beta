@@ -707,13 +707,20 @@
       demoNeed('Admin');
       var v = d.ve, j = db.manifest.findIndex(function (x) { return x.call === (d.originalCall || v.call); });
       if (!d.originalCall && j >= 0) throw new Error(v.call + ' is already on the manifest.');
-      if (d.originalCall === me.call && v.role !== 'Admin') throw new Error('You cannot remove your own Admin role.');
       var keep = j >= 0 ? db.manifest[j] : { added: centralDate(), hasPin: false };
-      var self = j >= 0 && keep.call === me.call;
-      if (self && (v.role !== keep.role || v.status !== keep.status)) throw new Error('You cannot change your own role or status.');
-      if (j >= 0 && !self && rank(keep.role) >= rank(me.role)) throw new Error('Only a higher role can edit a ' + keep.role + '.');
-      if (!self && v.role !== keep.role && rank(v.role) >= rank(me.role)) throw new Error('Only an Overlord can make someone ' + v.role + '.');
-      if (j >= 0 && v.status === 'Inactive' && keep.status !== 'Inactive' && !me.canDeactivate) throw new Error('Only Gary Pike or Collin Pike can deactivate a VE.');
+      var self = j >= 0 && keep.call === me.call, isOL = me.role === 'Overlord';
+      var deact = j >= 0 && v.status === 'Inactive' && keep.status !== 'Inactive';
+      if (self && deact) throw new Error('You cannot deactivate your own account.');
+      if (!isOL) {
+        if (self && (v.role !== keep.role || v.status !== keep.status)) throw new Error('You cannot change your own role or status.');
+        if (j >= 0 && !self && rank(keep.role) >= rank(me.role)) throw new Error('Only a higher role can edit a ' + keep.role + '.');
+        if (!self && v.role !== keep.role && rank(v.role) >= rank(me.role)) throw new Error('Only an Overlord can make someone ' + v.role + '.');
+        if (deact) throw new Error('Only an Overlord can deactivate a VE.');
+        if (keep.roleSetBy && v.role !== keep.role) throw new Error('An Overlord set this role; only an Overlord can change it.');
+      }
+      if (j >= 0 && keep.role === 'Overlord' && keep.status !== 'Inactive' && (v.role !== 'Overlord' || v.status === 'Inactive') &&
+          !db.manifest.some(function (x) { return x.call !== keep.call && x.role === 'Overlord' && x.status !== 'Inactive'; }))
+        throw new Error('That would leave no active Overlord.');
       ['name', 'role', 'status', 'phone', 'email', 'notes'].forEach(function (f) {
         if (j >= 0 && String(keep[f] || '') !== String(v[f] || ''))
           (db.history = db.history || []).push({ at: new Date().toISOString(), call: v.call, field: f, old: keep[f] || '', 'new': v[f] || '', by: me.call });
@@ -721,6 +728,9 @@
       var next = Object.assign({}, keep, v);
       if (v.status === 'Candidate') next.status = 'Active';
       next.exception = v.exception ? keep.exception || me.call + ' ' + centralDate() : '';
+      delete next.roleFollowsChats;
+      if (isOL && v.roleFollowsChats === true) next.roleSetBy = '';
+      else if (isOL && (v.role !== (keep.role || 'VE') || (v.roleFollowsChats === false && !keep.roleSetBy))) next.roleSetBy = me.call + ' ' + centralDate();
       if (d.pin) next.hasPin = true;
       if (j >= 0) db.manifest[j] = next; else db.manifest.push(next);
       demoSave(db); return { ok: true };
@@ -2350,6 +2360,7 @@
   }
   function renderManifest() {
     var q = $('vp-man-search').value.trim().toLowerCase(), st = $('vp-man-status').value;
+    var isOL = me.role === 'Overlord';
     var cnt = function (fn) { return manifest.filter(fn).length; };
     var live = function (v) { return v.status !== 'Inactive'; };
     var expiring = cnt(function (v) { return live(v) && v.expires && daysUntil(v.expires) >= 0 && daysUntil(v.expires) <= 60; });
@@ -2380,17 +2391,19 @@
       return '<tr class="' + (inactive ? 'is-inactive' : '') + '">' +
         '<td data-label="Call sign" class="call">' + esc(v.call) + '</td>' +
         '<td data-label="Name">' + esc(v.name) + (v.notes ? ' <span class="dash-tag" title="' + esc(v.notes) + '">📝</span>' : '') + '</td>' +
-        '<td data-label="Role">' + roleBadge(v.role) + '</td>' +
+        '<td data-label="Role">' + roleBadge(v.role) +
+          (v.roleSetBy ? ' <span class="dash-tag" title="Set by hand by ' + esc(v.roleSetBy) + '; the Telegram chats do not change it">Set by hand</span>' : '') + '</td>' +
         '<td data-label="Status">' + statusPill(v.status) +
           (v.exception ? ' <span class="dash-tag" title="Kept active whatever VE Roster says. Granted by ' + esc(v.exception) + '">Exception</span>' : '') + '</td>' +
         '<td data-label="VECs">' + esc((v.vecs || []).join(', ') || '—') + '</td>' +
         '<td data-label="Expires">' + expiryCell(v) + '</td>' +
         '<td data-label="Sessions" class="num">' + (v.sessions90 || 0) + '</td>' +
         '<td data-label="PIN">' + (v.hasPin ? pill('Set', 'yes') : pill('Not set', 'pending')) + '</td>' +
-        // What the server allows: edit yourself or a lower role; deactivate only as Gary or Collin, never yourself.
-        '<td class="actions">' + (v.call === me.call || rank(v.role) < rank(me.role)
+        // What the server allows: an Overlord edits anyone; others edit themselves or a lower role.
+        // Deactivating is for Overlords only, never their own account; reactivating is open to Admins.
+        '<td class="actions">' + (v.call === me.call || isOL || rank(v.role) < rank(me.role)
           ? '<button type="button" class="btn" data-edit="' + esc(v.call) + '">Edit</button> ' : '') +
-        (v.call !== me.call && rank(v.role) < rank(me.role) && (inactive || me.canDeactivate)
+        (v.call !== me.call && (isOL || rank(v.role) < rank(me.role)) && (inactive || me.canDeactivate)
           ? '<button type="button" class="btn" data-toggle="' + esc(v.call) + '">' + (inactive ? 'Reactivate' : 'Deactivate') + '</button>' : '') + '</td></tr>';
     }).join('') : '<tr><td colspan="9"><p class="vp-empty">No VEs match.</p></td></tr>';
   }
@@ -2427,14 +2440,21 @@
       $('vp-ve-notify-note').hidden = !v;
       $('vp-ve-notify-note').textContent = v ? 'Notifications (set by the VE in My Settings): ' + notifySummary(v.notify) : '';
     }
-    // Roles: only below your own; never your own role or status; Inactive only for Gary and Collin.
-    var self = !!(v && v.call === me.call);
+    // An Overlord can set any role, their own included (the server keeps one active Overlord).
+    // Others: only below their own, never their own, and not a role an Overlord set by hand.
+    var self = !!(v && v.call === me.call), isOL = me.role === 'Overlord';
     Array.prototype.forEach.call($('vp-ve-role').options, function (o) {
-      o.disabled = !(v && o.value === v.role) && rank(o.value) >= rank(me.role);
-      o.hidden = o.value === 'Overlord' && !(v && v.role === 'Overlord');
+      o.disabled = !isOL && !(v && o.value === v.role) && rank(o.value) >= rank(me.role);
+      o.hidden = !isOL && o.value === 'Overlord' && !(v && v.role === 'Overlord');
     });
-    $('vp-ve-role').disabled = self || !!(v && v.roleFromChats);
-    if ($('vp-ve-role-note')) $('vp-ve-role-note').hidden = !(v && v.roleFromChats);
+    $('vp-ve-role').disabled = !isOL && (self || !!(v && (v.roleFromChats || v.roleSetBy)));
+    if ($('vp-ve-role-note')) $('vp-ve-role-note').hidden = isOL || !(v && v.roleFromChats && !v.roleSetBy);
+    var rc = $('vp-ve-rolechat');
+    if (rc) {
+      $('vp-ve-rolechat-row').hidden = !isOL;
+      rc.checked = !(v && v.roleSetBy);
+      $('vp-ve-rolechat-by').textContent = v && v.roleSetBy ? ' Set by hand by ' + v.roleSetBy + '.' : '';
+    }
     $('vp-ve-status').disabled = self;
     Array.prototype.forEach.call($('vp-ve-status').options, function (o) {
       if (o.value === 'Inactive') o.disabled = !(me.canDeactivate || (v && v.status === 'Inactive'));
@@ -2448,6 +2468,8 @@
     $(v ? 'vp-ve-name' : 'vp-ve-call').focus();
   }
   $('vp-man-add').addEventListener('click', function () { openVe(null); });
+  // Changing the role by hand takes it off the chats; the Overlord can tick the box again.
+  $('vp-ve-role').addEventListener('change', function () { if ($('vp-ve-rolechat')) $('vp-ve-rolechat').checked = false; });
   $('vp-ve-cancel').addEventListener('click', function () { veDlg.close(); });
   $('vp-man-body').addEventListener('click', function (e) {
     var b = e.target.closest('button'); if (!b) return;
@@ -2488,6 +2510,7 @@
       email: email, telegram: tg && tg[0] !== '@' ? '@' + tg : tg, notes: $('vp-ve-notes').value.trim(),
       exception: !!($('vp-ve-exception') && $('vp-ve-exception').checked)
     };
+    if (me.role === 'Overlord' && $('vp-ve-rolechat') && !$('vp-ve-rolechat-row').hidden) ve.roleFollowsChats = $('vp-ve-rolechat').checked;
     say(msg, 'Saving…');
     call('manifest.save', { originalCall: editing, ve: ve, pin: pin || null }).then(function () {
       veDlg.close(); loadManifest();
