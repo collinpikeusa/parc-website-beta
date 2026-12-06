@@ -1,7 +1,8 @@
 /**
  * PARC VE Portal (pages/ve-portal.html)
  *
- * One page, three levels:
+ * One page, four levels (Overlord is above Admin; roles follow the PARC
+ * Telegram chats, see ve_portal.gs):
  *   VE         session workspace: stopwatch, score, notes, reader scripts.
  *              Starting the stopwatch and saving a result are reported to
  *              the Team Lead.
@@ -40,7 +41,7 @@
 
   var API = (main.getAttribute('data-api') || '').trim();
   var DEMO = !API;
-  var ROLES = ['VE', 'Team Lead', 'Admin'];
+  var ROLES = ['VE', 'Team Lead', 'Admin', 'Overlord'];
   var EXAMS = {
     KT: { name: 'Technician', out: 35, pass: 26 },
     AG: { name: 'General', out: 35, pass: 26 },
@@ -221,7 +222,7 @@
   /* ===================================================== Activity Log (shared) */
   // Every change is recorded with the VE who made it. The server does this for
   // the live portal; the demo keeps the same log in this browser.
-  var READ_ONLY = { 'me': 1, 'schedule.list': 1, 'results.list': 1, 'phonebook.list': 1, 'manifest.list': 1, 'pageout.list': 1,
+  var READ_ONLY = { 'me': 1, 'history.list': 1, 'schedule.list': 1, 'results.list': 1, 'phonebook.list': 1, 'manifest.list': 1, 'pageout.list': 1,
     'session.roster': 1, 'exam.crew': 1, 'obs.list': 1, 'calendar.status': 1, 'replacement.list': 1, 'retest.list': 1, 'activity.list': 1 };
   function auditText(a, r) {
     var rec = r.rec || {}, v = r.ve || {}, p = r.pageout || {}, sq = function (x) { return String(x || '').replace(/^OTHER:/, ''); };
@@ -295,7 +296,7 @@
   }
 
   /* ---------------------------------------------- demo backend (no server) */
-  var DEMO_USERS = { 'VE': 'KD0XAD', 'Team Lead': 'KD0XAB', 'Admin': 'KD0XAA' };
+  var DEMO_USERS = { 'VE': 'KD0XAD', 'Team Lead': 'KD0XAB', 'Admin': 'KD0XAK', 'Overlord': 'KD0XAA' };
 
   function demoSeed() {
     var today = centralDate(), y = centralDate(new Date(Date.now() - 86400000));
@@ -308,7 +309,8 @@
         telegram: '@' + call.toLowerCase(), notes: '', hasPin: n !== 18, added: past, exception: '', onRoster: true, rosterVe: status !== 'Inactive' };
     }
     var manifest = [
-      ve('KD0XAA', 'Sample Admin', 'Admin', 'Active', ['ARRL', 'W5YI'], later, 'Central', 10),
+      ve('KD0XAA', 'Sample Overlord', 'Overlord', 'Active', ['ARRL', 'W5YI'], later, 'Central', 10),
+      ve('KD0XAK', 'Sample Admin', 'Admin', 'Active', ['ARRL'], later, 'Central', 20),
       ve('KD0XAB', 'Sample Lead One', 'Team Lead', 'Active', ['ARRL'], later, 'Central', 11),
       ve('KD0XAC', 'Sample Lead Two', 'Team Lead', 'Active', ['ARRL', 'GLAARG'], soon, 'Eastern', 12),
       ve('KD0XAD', 'Sample VE Dana', 'VE', 'Active', ['ARRL'], later, 'Central', 13),
@@ -416,11 +418,11 @@
     if (results[1]) obs.push({ key: results[1].bookingId, call: results[1].ve, name: 'Sample VE', at: results[1].started,
       text: 'Applicant asked to adjust the camera; resolved before question 1.' });
     return { manifest: manifest, results: results, pageouts: pageouts, bookings: bookings, sessionVes: sessionVes, crew: crew, obs: obs,
-      seededFor: today, v: 8 };
+      seededFor: today, v: 9 };
   }
   function demoDb() {
     var db = store.get(LS, 'vp-demo-db', null);
-    if (!db || db.seededFor !== centralDate() || db.v !== 8) { db = demoSeed(); store.set(LS, 'vp-demo-db', db); }
+    if (!db || db.seededFor !== centralDate() || db.v !== 9) { db = demoSeed(); store.set(LS, 'vp-demo-db', db); }
     return db;
   }
   function demoSave(db) { store.set(LS, 'vp-demo-db', db); }
@@ -445,14 +447,15 @@
   }
   function publicContact(v) {
     return { call: v.call, name: v.name, role: v.role, status: v.status, vecs: v.vecs, tz: v.tz,
-      phone: v.phone, email: v.email, telegram: v.telegram };
+      phone: v.phone, email: v.email, telegram: v.telegram, mobile: v.phone, home: '', hoip: '' };
   }
   function demo(action, d) {
     var db = demoDb();
     if (action === 'me' || action === 'signin') {
       var role = store.get(LS, 'vp-demo-role', 'VE');
       var u = db.manifest.filter(function (v) { return v.call === DEMO_USERS[role]; })[0];
-      return { ok: true, token: 'demo', user: { call: u.call, name: u.name, role: u.role } };
+      // In the demo the Overlord stands in for Gary and Collin, who alone may deactivate.
+      return { ok: true, token: 'demo', user: { call: u.call, name: u.name, role: u.role, canDeactivate: u.role === 'Overlord' } };
     }
     if (action === 'results.upsert') {
       var rec = Object.assign({}, d.rec, { ve: me.call });
@@ -675,6 +678,10 @@
       if (rank(me.role) < 1 && eb.date !== centralDate()) throw new Error('FRN and PIN open only for an applicant booked today.');
       return { ok: true, frn: eb.frn, pin: eb.pin };
     }
+    if (action === 'history.list') {
+      demoNeed('Admin');
+      return { ok: true, history: (db.history || []).filter(function (x) { return x.call === d.call; }).reverse() };
+    }
     if (action === 'manifest.sendpin') {
       demoNeed('Admin');
       var sp = db.manifest.filter(function (x) { return x.call === d.call; })[0];
@@ -689,6 +696,15 @@
       if (!d.originalCall && j >= 0) throw new Error(v.call + ' is already on the manifest.');
       if (d.originalCall === me.call && v.role !== 'Admin') throw new Error('You cannot remove your own Admin role.');
       var keep = j >= 0 ? db.manifest[j] : { added: centralDate(), hasPin: false };
+      var self = j >= 0 && keep.call === me.call;
+      if (self && (v.role !== keep.role || v.status !== keep.status)) throw new Error('You cannot change your own role or status.');
+      if (j >= 0 && !self && rank(keep.role) >= rank(me.role)) throw new Error('Only a higher role can edit a ' + keep.role + '.');
+      if (!self && v.role !== keep.role && rank(v.role) >= rank(me.role)) throw new Error('Only an Overlord can make someone ' + v.role + '.');
+      if (j >= 0 && v.status === 'Inactive' && keep.status !== 'Inactive' && !me.canDeactivate) throw new Error('Only Gary Pike or Collin Pike can deactivate a VE.');
+      ['name', 'role', 'status', 'phone', 'email', 'notes'].forEach(function (f) {
+        if (j >= 0 && String(keep[f] || '') !== String(v[f] || ''))
+          (db.history = db.history || []).push({ at: new Date().toISOString(), call: v.call, field: f, old: keep[f] || '', 'new': v[f] || '', by: me.call });
+      });
       var next = Object.assign({}, keep, v);
       if (v.status === 'Candidate') next.status = 'Active';
       next.exception = v.exception ? keep.exception || me.call + ' ' + centralDate() : '';
@@ -724,7 +740,7 @@
     $('vp-signout').hidden = DEMO;
     var who = $('vp-who');
     who.hidden = false;
-    var cls = me.role === 'Admin' ? 'vp-role--admin' : me.role === 'Team Lead' ? 'vp-role--lead' : '';
+    var cls = me.role === 'Overlord' ? 'vp-role--overlord' : me.role === 'Admin' ? 'vp-role--admin' : me.role === 'Team Lead' ? 'vp-role--lead' : '';
     who.innerHTML = '<strong>' + esc(me.call) + '</strong> <span class="vp-role ' + cls + '">' + esc(me.role) + '</span>';
     document.querySelectorAll('[data-demo-role]').forEach(function (b) {
       b.setAttribute('aria-pressed', String(b.getAttribute('data-demo-role') === me.role));
@@ -2202,7 +2218,7 @@
   var contacts = [];
   function loadPhonebook() {
     return call('phonebook.list').then(function (res) { contacts = res.contacts || []; renderPhonebook(); })
-      .catch(function (err) { $('vp-pb-body').innerHTML = '<tr><td colspan="9"><p class="vp-empty">' + esc(err.message) + '</p></td></tr>'; });
+      .catch(function (err) { $('vp-pb-body').innerHTML = '<tr><td colspan="11"><p class="vp-empty">' + esc(err.message) + '</p></td></tr>'; });
   }
   function pbRows() {
     var q = $('vp-pb-search').value.trim().toLowerCase(), role = $('vp-pb-role').value, inact = $('vp-pb-inactive').checked;
@@ -2214,7 +2230,7 @@
     }).sort(function (a, b) { return rank(b.role) - rank(a.role) || a.call.localeCompare(b.call); });
   }
   function roleBadge(r) {
-    return '<span class="vp-role' + (r === 'Admin' ? ' vp-role--admin' : r === 'Team Lead' ? ' vp-role--lead' : '') + '">' + esc(r) + '</span>';
+    return '<span class="vp-role' + (r === 'Overlord' ? ' vp-role--overlord' : r === 'Admin' ? ' vp-role--admin' : r === 'Team Lead' ? ' vp-role--lead' : '') + '">' + esc(r) + '</span>';
   }
   function statusPill(s) { return pill(s, s === 'Active' ? 'active' : s === 'Candidate' ? 'candidate' : 'inactive'); }
   function renderPhonebook() {
@@ -2227,12 +2243,20 @@
         '<td data-label="Name">' + esc(c.name) + '</td>' +
         '<td data-label="Role">' + roleBadge(c.role) + '</td>' +
         '<td data-label="VECs">' + esc((c.vecs || []).join(', ') || '—') + '</td>' +
-        '<td data-label="Phone">' + (c.phone ? '<a href="tel:' + esc(c.phone.replace(/[^\d+]/g, '')) + '">' + esc(c.phone) + '</a>' : '—') + '</td>' +
+        '<td data-label="Mobile (M)">' + telLink(c.mobile, 'M') + '</td>' +
+        '<td data-label="Home (H)">' + telLink(c.home, 'H') + '</td>' +
+        '<td data-label="HoIP Ext" class="mono">' + esc(c.hoip || '—') + '</td>' +
         '<td data-label="Email">' + (c.email ? '<a href="mailto:' + esc(c.email) + '">' + esc(c.email) + '</a>' : '—') + '</td>' +
         '<td data-label="Telegram">' + (tg ? '<a href="https://t.me/' + esc(encodeURIComponent(tg)) + '" target="_blank" rel="noopener">@' + esc(tg) + '</a>' : '—') + '</td>' +
         '<td data-label="Time zone">' + esc(c.tz || '') + '</td>' +
         '<td data-label="Status">' + statusPill(c.status) + '</td></tr>';
-    }).join('') : '<tr><td colspan="9"><p class="vp-empty">No VEs match.</p></td></tr>';
+    }).join('') : '<tr><td colspan="11"><p class="vp-empty">No VEs match.</p></td></tr>';
+  }
+  /** "M (251) 555-0100", dialable; a cell with two numbers links the first. */
+  function telLink(num, label) {
+    if (!num) return '—';
+    var m = /\+?[\d(][\d\s().-]{8,}\d/.exec(num), dial = m ? m[0].replace(/[^\d+]/g, '') : '';
+    return '<span class="dash-tag">' + label + '</span> ' + (dial ? '<a href="tel:' + esc(dial) + '">' + esc(num) + '</a>' : esc(num));
   }
   ['vp-pb-search', 'vp-pb-role', 'vp-pb-inactive'].forEach(function (id) {
     $(id).addEventListener('input', renderPhonebook); $(id).addEventListener('change', renderPhonebook);
@@ -2240,7 +2264,7 @@
   $('vp-pb-copy').addEventListener('click', function (e) {
     var b = e.currentTarget;
     var text = pbRows().map(function (c) {
-      return [c.call, c.name, c.role, c.phone, c.email, c.telegram].filter(Boolean).join(' | ');
+      return [c.call, c.name, c.role, c.mobile ? 'M ' + c.mobile : '', c.home ? 'H ' + c.home : '', c.hoip ? 'HoIP ' + c.hoip : '', c.email, c.telegram].filter(Boolean).join(' | ');
     }).join('\n');
     copyText(text).then(function () { b.textContent = 'Copied'; setTimeout(function () { b.textContent = 'Copy Visible Contacts'; }, 1500); });
   });
@@ -2279,6 +2303,7 @@
       tile('Active VEs', cnt(function (v) { return v.status === 'Active'; }), 'ok') +
       tile('Team Leads', cnt(function (v) { return live(v) && v.role === 'Team Lead'; })) +
       tile('Admins', cnt(function (v) { return live(v) && v.role === 'Admin'; })) +
+      tile('Overlords', cnt(function (v) { return live(v) && v.role === 'Overlord'; })) +
       tile('Exceptions', cnt(function (v) { return live(v) && v.exception; })) +
       tile('Expiring ≤ 60 days', expiring, expiring ? 'alert' : '') +
       tile('Expired', expired, expired ? 'alert' : '') +
@@ -2304,8 +2329,11 @@
         '<td data-label="Expires">' + expiryCell(v) + '</td>' +
         '<td data-label="Sessions" class="num">' + (v.sessions90 || 0) + '</td>' +
         '<td data-label="PIN">' + (v.hasPin ? pill('Set', 'yes') : pill('Not set', 'pending')) + '</td>' +
-        '<td class="actions"><button type="button" class="btn" data-edit="' + esc(v.call) + '">Edit</button> ' +
-        '<button type="button" class="btn" data-toggle="' + esc(v.call) + '">' + (inactive ? 'Reactivate' : 'Deactivate') + '</button></td></tr>';
+        // What the server allows: edit yourself or a lower role; deactivate only as Gary or Collin, never yourself.
+        '<td class="actions">' + (v.call === me.call || rank(v.role) < rank(me.role)
+          ? '<button type="button" class="btn" data-edit="' + esc(v.call) + '">Edit</button> ' : '') +
+        (v.call !== me.call && rank(v.role) < rank(me.role) && (inactive || me.canDeactivate)
+          ? '<button type="button" class="btn" data-toggle="' + esc(v.call) + '">' + (inactive ? 'Reactivate' : 'Deactivate') + '</button>' : '') + '</td></tr>';
     }).join('') : '<tr><td colspan="9"><p class="vp-empty">No VEs match.</p></td></tr>';
   }
   $('vp-man-search').addEventListener('input', renderManifest);
@@ -2336,6 +2364,19 @@
       $('vp-ve-exception-by').textContent = v && v.exception ? ' Granted by ' + v.exception + '.' : '';
     }
     if (sendPin) sendPin.hidden = !(v && v.status !== 'Inactive');
+    if ($('vp-ve-history')) $('vp-ve-history').hidden = !v;
+    // Roles: only below your own; never your own role or status; Inactive only for Gary and Collin.
+    var self = !!(v && v.call === me.call);
+    Array.prototype.forEach.call($('vp-ve-role').options, function (o) {
+      o.disabled = !(v && o.value === v.role) && rank(o.value) >= rank(me.role);
+      o.hidden = o.value === 'Overlord' && !(v && v.role === 'Overlord');
+    });
+    $('vp-ve-role').disabled = self || !!(v && v.roleFromChats);
+    if ($('vp-ve-role-note')) $('vp-ve-role-note').hidden = !(v && v.roleFromChats);
+    $('vp-ve-status').disabled = self;
+    Array.prototype.forEach.call($('vp-ve-status').options, function (o) {
+      if (o.value === 'Inactive') o.disabled = !(me.canDeactivate || (v && v.status === 'Inactive'));
+    });
     var fromRoster = !!(v && v.onRoster);
     if (note) note.hidden = !fromRoster;
     ['vp-ve-phone', 'vp-ve-email', 'vp-ve-expires'].forEach(function (id) { $(id).readOnly = fromRoster; });
@@ -2389,6 +2430,21 @@
     call('manifest.save', { originalCall: editing, ve: ve, pin: pin || null }).then(function () {
       veDlg.close(); loadManifest();
     }).catch(function (err) { say(msg, err.message, 'error'); });
+  });
+  if ($('vp-ve-history')) $('vp-ve-history').addEventListener('click', function () {
+    var c = editing; if (!c) return;
+    call('history.list', { call: c }).then(function (res) {
+      var h = res.history || [];
+      var when = function (t) { var d = new Date(t); return isNaN(d) ? esc(t) : esc(d.toLocaleString()); };
+      ask('Profile History: ' + c, h.length
+        ? '<div class="vp-table-wrap"><table class="vp-table"><thead><tr><th scope="col">When</th><th scope="col">Field</th>' +
+          '<th scope="col">Before</th><th scope="col">After</th><th scope="col">By</th></tr></thead><tbody>' +
+          h.map(function (x) {
+            return '<tr><td>' + when(x.at) + '</td><td>' + esc(x.field) + '</td><td>' + esc(x.old || '—') + '</td><td>' +
+              esc(x['new'] || '—') + '</td><td>' + esc(x.by) + '</td></tr>';
+          }).join('') + '</tbody></table></div>'
+        : '<p>No changes recorded for ' + esc(c) + ' yet.</p>', 'Close', true);
+    }).catch(function (err) { say($('vp-ve-status-msg'), err.message, 'error'); });
   });
   if ($('vp-ve-sendpin')) $('vp-ve-sendpin').addEventListener('click', function () {
     var c = editing, msg = $('vp-ve-status-msg'); if (!c) return;
