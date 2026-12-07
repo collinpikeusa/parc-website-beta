@@ -663,7 +663,9 @@
           else { r.status = 'Verified'; r.verifiedBy = me.call; r.verifiedAt = new Date().toISOString(); }
         }
       });
-      demoSave(db); return { ok: true };
+      var vr = db.results.filter(function (r) { return r.id === d.id; })[0], pub = [];
+      if (vr && !d.undo && !vr.published) { vr.published = true; pub = ['Demo: would post to the ' + vr.slot + ' chat and fill the APL and PARC day sheets']; }
+      demoSave(db); return { ok: true, published: pub };
     }
     if (action === 'phonebook.list') {
       demoNeed('Team Lead');
@@ -1867,7 +1869,12 @@
     var id = b.getAttribute('data-verify') || b.getAttribute('data-unverify');
     if (!id) return;
     b.disabled = true;
-    call('results.verify', { id: id, undo: b.hasAttribute('data-unverify') }).then(loadBoard)
+    call('results.verify', { id: id, undo: b.hasAttribute('data-unverify') }).then(function (res) {
+      // On the first Verify the server posts the line to Telegram and fills the sheets; say what it did.
+      return loadBoard().then(function () {
+        if (res && res.published && res.published.length) say($('vp-board-sync'), 'Verified. ' + res.published.join('. ') + '.', 'ok');
+      });
+    })
       .catch(function (err) { b.disabled = false; say($('vp-board-sync'), err.message, 'error'); });
   });
   ['vp-board-date'].forEach(function (id) { $(id).addEventListener('change', loadBoard); });
