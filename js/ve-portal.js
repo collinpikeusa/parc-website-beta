@@ -469,15 +469,17 @@
       return { ok: true };
     }
     if (action === 'results.upsert') {
-      var rec = Object.assign({}, d.rec, { ve: me.call, timeBy: d.rec.timeTyped ? me.call : '' });
-      delete rec.timeTyped;
+      var rec = Object.assign({}, d.rec, { ve: me.call, timeBy: d.rec.timeTyped ? me.call : '' }), post = rec.post;
+      delete rec.timeTyped; delete rec.post;
       var i = db.results.findIndex(function (r) { return r.id === rec.id; });
       if (i >= 0) {
         if (db.results[i].ve !== me.call && rank(me.role) < 1) throw new Error('That result belongs to another VE.');
         if (db.results[i].status === 'Verified') rec.status = 'Verified';
         db.results[i] = Object.assign(db.results[i], rec);
       } else db.results.push(rec);
-      demoSave(db); return { ok: true };
+      var dr = db.results[i >= 0 ? i : db.results.length - 1], sent = '';
+      if (post && dr.status === 'Reported') { sent = (dr.postedDemo ? 'Demo: a correction would go to the ' : 'Demo: would send to the ') + dr.slot + ' Telegram chat'; dr.postedDemo = true; }
+      demoSave(db); return sent ? { ok: true, posted: sent } : { ok: true };
     }
     if (action === 'schedule.list') {
       var lead = rank(me.role) >= 1, from = d.from || d.date, to = d.to || d.date;
@@ -1118,6 +1120,9 @@
     return rec;
   }
   function queue(rec) {
+    // A Save + Copy that has not gone yet keeps its "send to Telegram" mark when a later
+    // edit replaces it in the outbox, so the post is never lost.
+    if (outbox.some(function (r) { return r.id === rec.id && r.post; }) && rec.status === 'Reported') rec.post = true;
     outbox = outbox.filter(function (r) { return r.id !== rec.id; });
     outbox.push(rec);
     store.set(LS, 'vp-outbox', outbox);
@@ -1129,13 +1134,14 @@
     flushing = true;
     say(el.sync, 'Sending to the Team Lead…');
     var rec = outbox[0];
-    (rec.drop ? call('results.drop', { id: rec.id }) : call('results.upsert', { rec: rec })).then(function () {
+    (rec.drop ? call('results.drop', { id: rec.id }) : call('results.upsert', { rec: rec })).then(function (res) {
       // Remove the record just sent, not outbox[0]: a newer version of it (or the report itself)
       // may have replaced it while it was on its way, and that one still has to go.
       outbox = outbox.filter(function (r) { return r !== rec; }); store.set(LS, 'vp-outbox', outbox);
       flushing = false;
       if (outbox.length) flush();
-      else say(el.sync, rec.drop ? '' : rec.status === 'In progress' ? '✓ Team Lead sees: in progress' : '✓ Reported to the Team Lead', rec.drop ? '' : 'ok');
+      else say(el.sync, rec.drop ? '' : rec.status === 'In progress' ? '✓ Team Lead sees: in progress'
+        : '✓ Reported to the Team Lead' + (res && res.posted ? ' · ' + res.posted : ''), rec.drop ? '' : 'ok');
       if (!$('panel-session').hidden) loadSchedule();
     }).catch(function () {
       flushing = false;
@@ -1195,7 +1201,9 @@
     ws.notes = line + (ws.notes ? '\n' + ws.notes : ''); el.notes.value = ws.notes;
     ws.reported = true;
     saveWs(); swRender();
-    queue(currentRec('Reported'));
+    // Save + Copy sends the line to the session's Telegram chat; the sheets wait for Verify.
+    var sendRec = currentRec('Reported'); sendRec.post = true;
+    queue(sendRec);
     logEvent('copy-result', 'Copied result', copy);
     copyText(copy).then(function () { say(el.status, 'Saved, reported and copied.', 'ok'); })
       .catch(function () { say(el.status, 'Saved and reported. Copy the result below by hand.', ''); });
