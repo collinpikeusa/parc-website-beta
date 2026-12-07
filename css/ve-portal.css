@@ -561,3 +561,7 @@
 .dash .vp-danger:hover { background: var(--red-fill); border-color: var(--red-fill); color: #fff; }
 .vp-resets { margin: 0 0 var(--sp-3); padding-left: 1.2em; font-size: var(--step--1); }
 .vp-resets li { margin-bottom: var(--sp-1); }
+
+/* Confirm before VE Page-Out, Retest Fee, REPLACEMENT and Next Available. */
+.vp-overlord-note { font-size: var(--step--1); color: var(--ink-2); }
+.vp-abuse-note { padding: var(--sp-2) var(--sp-3); border-left: 4px solid var(--parc-red); background: var(--surface-2); color: var(--ink); }

@@ -2057,6 +2057,12 @@
     cDlg.showModal();
     return new Promise(function (res) { cResolve = res; });
   }
+  /*
+   * VE Page-Out, Retest Fee, REPLACEMENT exams and Next Available (owner, 2026-12-07):
+   * each asks first, and each use is posted in the PARC Overlords chat with who did it.
+   */
+  var OVERLORD_NOTE = '<p class="vp-overlord-note">This is posted in the PARC Overlords chat with your call sign and name.</p>';
+  function confirmUse(title, html, okLabel) { return ask(title, html + OVERLORD_NOTE, okLabel); }
   cOk.addEventListener('click', function () { cDlg.close(); if (cResolve) cResolve(true); cResolve = null; });
   cCancel.addEventListener('click', function () { cDlg.close(); if (cResolve) cResolve(false); cResolve = null; });
   cDlg.addEventListener('cancel', function () { if (cResolve) cResolve(false); cResolve = null; });
@@ -2615,6 +2621,11 @@
     e.preventDefault();
     var st = $('vp-repl-status'), nm = $('vp-repl-for').value.trim();
     if (!nm) { say(st, "Enter the applicant's name.", 'error'); $('vp-repl-for').focus(); return; }
+    confirmUse('Are You Sure?', '<p>Create a REPLACEMENT exam for <strong>' + esc(nm) + '</strong>? A new slot opens at the next free 10-minute mark with a sign-up link for them.</p>',
+      'Create REPLACEMENT Exam').then(function (ok) { if (ok) createRepl(nm); });
+  });
+  function createRepl(nm) {
+    var st = $('vp-repl-status');
     say(st, 'Creating…');
     call('replacement.create', { forName: nm }).then(function (res) {
       $('vp-repl-for').value = '';
@@ -2623,13 +2634,13 @@
       say(st, (DEMO ? 'Demo: ' : '') + 'REPLACEMENT exam for ' + r.forName + ' at ' + centralClock(r.start) + ' CT created. The link is copied; send it to them now.', 'ok');
       loadBoard();
     }).catch(function (err) { say(st, err.message, 'error'); });
-  });
+  }
   $('vp-repl-list').addEventListener('click', function (e) {
     var b = e.target.closest('button'); if (!b) return;
     var id = b.getAttribute('data-repl-copy') || b.getAttribute('data-repl-msg') || b.getAttribute('data-repl-cancel');
     var r = repls.filter(function (x) { return x.id === id; })[0]; if (!r) return;
     if (b.hasAttribute('data-repl-cancel')) {
-      ask('Cancel the REPLACEMENT exam for ' + r.forName + '?', '<p>The ' + esc(centralClock(r.start)) + ' CT slot will be marked canceled here. If ' + esc(r.forName) + ' already signed up through the link, cancel that booking in Calendly as well.</p>', 'Cancel It')
+      confirmUse('Are You Sure?', '<p>Cancel the REPLACEMENT exam for <strong>' + esc(r.forName) + '</strong>? The ' + esc(centralClock(r.start)) + ' CT slot will be marked canceled here. If ' + esc(r.forName) + ' already signed up through the link, cancel that booking in Calendly as well.</p>', 'Cancel It')
         .then(function (ok) { if (ok) call('replacement.cancel', { id: id }).then(loadBoard).catch(function (err) { say($('vp-repl-status'), err.message, 'error'); }); });
       return;
     }
@@ -2726,15 +2737,23 @@
   $('vp-fee-form').addEventListener('submit', function (e) {
     e.preventDefault();
     var d = feeInput(); if (!d) return;
+    confirmUse('Are You Sure?', '<p>Email a Retest Fee payment link to <strong>' + esc(d.applicant) + '</strong> at ' + esc(d.email) + '?</p>', 'Send Retest Fee')
+      .then(function (ok) { if (ok) sendFee(d); });
+  });
+  function sendFee(d) {
     say($('vp-fee-status'), 'Sending…');
     call('retest.send', d).then(function (res) {
       $('vp-fee').close();
       say($('vp-fee-sync'), (DEMO ? 'Demo: not actually emailed. ' : '') + 'Retest Fee sent to ' + res.fee.email + '.', 'ok');
       loadFees();
     }).catch(function (err) { say($('vp-fee-status'), err.message, 'error'); });
-  });
+  }
   $('vp-fee-copy').addEventListener('click', function () {
     var d = feeInput(); if (!d) return;
+    confirmUse('Are You Sure?', '<p>Create a Retest Fee payment link for <strong>' + esc(d.applicant) + '</strong> and copy the message to send by hand?</p>', 'Copy Message')
+      .then(function (ok) { if (ok) copyFee(d); });
+  });
+  function copyFee(d) {
     // Record it first so the copied link carries a real reference.
     call('retest.send', Object.assign({ noEmail: true }, d)).then(function (res) {
       var text = fillLink(d.body, res.fee.link);
@@ -2742,7 +2761,7 @@
         $('vp-fee').close(); say($('vp-fee-sync'), 'Message copied with a tracked link. Paste it into an email to ' + d.email + '.', 'ok'); loadFees();
       });
     }).catch(function (err) { say($('vp-fee-status'), err.message, 'error'); });
-  });
+  }
   $('vp-fee-cancel').addEventListener('click', function () { $('vp-fee').close(); });
   $('vp-fee-new').addEventListener('click', function () { openFee(null); });
   $('vp-fee-check').addEventListener('click', function () { loadFees(true); });
@@ -2755,9 +2774,12 @@
       copyText(f.link).then(function () { b.textContent = 'Copied'; setTimeout(function () { b.textContent = 'Copy Link'; }, 1500); });
       return;
     }
-    b.disabled = true;
-    call('retest.resend', { id: f.id }).then(function () { say($('vp-fee-sync'), (DEMO ? 'Demo: ' : '') + 'Sent again to ' + f.email + '.', 'ok'); b.disabled = false; })
-      .catch(function (err) { b.disabled = false; say($('vp-fee-sync'), err.message, 'error'); });
+    confirmUse('Are You Sure?', '<p>Email the Retest Fee link again to <strong>' + esc(f.applicant) + '</strong> at ' + esc(f.email) + '?</p>', 'Send Again').then(function (ok) {
+      if (!ok) return;
+      b.disabled = true;
+      call('retest.resend', { id: f.id }).then(function () { say($('vp-fee-sync'), (DEMO ? 'Demo: ' : '') + 'Sent again to ' + f.email + '.', 'ok'); b.disabled = false; })
+        .catch(function (err) { b.disabled = false; say($('vp-fee-sync'), err.message, 'error'); });
+    });
   });
   setInterval(function () { if (me && rank(me.role) >= 1 && !$('panel-board').hidden) loadFees(); }, 120000);
 
@@ -3160,7 +3182,8 @@
     if (!r.length) { say(st, 'Choose at least one VE.', 'error'); return; }
     if (!ch.length) { say(st, 'Choose at least one channel.', 'error'); return; }
     say(st, '');
-    ask('Send this page-out?',
+    confirmUse('Are You Sure You Want to Send This Page-Out?',
+      '<p class="vp-abuse-note"><strong>Misuse of VE Page-Out can result in removal of your access to this function.</strong></p>' +
       '<p>To <strong>' + r.length + ' VE' + (r.length === 1 ? '' : 's') + '</strong> by ' + esc(ch.join(', ').replace('sms', 'text').replace('hoip', 'HoIP call')) +
         ', on whichever of these each VE accepts for ' + esc($('vp-po-urgency').value) + ' page-outs. Messages cannot be recalled once sent.</p>' +
       '<p class="vp-preview">' + esc(poMessage()) + '</p>', 'Send Page-Out'
@@ -3273,16 +3296,23 @@
   $('vp-cal-form').addEventListener('submit', function (e) {
     e.preventDefault();
     var c = pushChoice(), st = $('vp-cal-status');
-    say(st, 'Pushing…');
-    call('calendar.suspend', { choice: c }).then(function (res) {
-      say(st, (DEMO ? 'Demo: ' : '') + 'Next available is now ' + calUntilText(res.until) + '.', 'ok');
-      loadCalendar();
-    }).catch(function (err) { say(st, err.message, 'error'); });
+    confirmUse('Are You Sure?', '<p>Push Next Available? Applicants cannot book any time before <strong>' + esc(calUntilText(pushUntil(c).toISOString())) + '</strong>.</p>', 'Push Next Available')
+      .then(function (ok) {
+        if (!ok) return;
+        say(st, 'Pushing…');
+        call('calendar.suspend', { choice: c }).then(function (res) {
+          say(st, (DEMO ? 'Demo: ' : '') + 'Next available is now ' + calUntilText(res.until) + '.', 'ok');
+          loadCalendar();
+        }).catch(function (err) { say(st, err.message, 'error'); });
+      });
   });
   $('vp-cal-resume').addEventListener('click', function () {
     var st = $('vp-cal-status');
-    call('calendar.resume').then(function () { say(st, (DEMO ? 'Demo: ' : '') + 'Push cleared. Every open time can be booked.', 'ok'); loadCalendar(); })
-      .catch(function (err) { say(st, err.message, 'error'); });
+    confirmUse('Are You Sure?', '<p>Clear the Next Available push? Every open time can be booked again at once.</p>', 'Clear Push').then(function (ok) {
+      if (!ok) return;
+      call('calendar.resume').then(function () { say(st, (DEMO ? 'Demo: ' : '') + 'Push cleared. Every open time can be booked.', 'ok'); loadCalendar(); })
+        .catch(function (err) { say(st, err.message, 'error'); });
+    });
   });
   $('vp-cal-chip').addEventListener('click', function () { selectTab($('tab-calendar')); });
   setInterval(function () {
