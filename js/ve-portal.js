@@ -499,6 +499,7 @@
       if (!sv) { sv = { date: d.date, slot: d.slot, call: me.call, addedBy: me.call, checkin: new Date().toISOString() }; db.sessionVes.push(sv); }
       sv.func = d.func; sv.room = d.room; sv.sign = !!d.sign; demoSave(db); return { ok: true };
     }
+    var DEMO_ET_PROTECTED = ['KD0XAJ'];
     if (action === 'session.roster') {
       demoNeed('Team Lead');
       return { ok: true, ves: db.sessionVes.filter(function (x) { return x.date === d.date && x.slot === d.slot; }).map(function (x) {
@@ -508,7 +509,21 @@
       }), examtools: d.slot === 'SP' ? null : {
         // Demo: two VEs on the ExamTools session who never checked in, plus everyone who did.
         calls: db.sessionVes.filter(function (x) { return x.date === d.date && x.slot === d.slot; }).map(function (x) { return x.call; }).slice(1).concat(['KD0XAE', 'KD0XAJ']),
-        updated: new Date().toISOString(), session: 'demo' } };
+        updated: new Date().toISOString(), session: 'demo' }, etProtected: DEMO_ET_PROTECTED,
+        etPending: (db.etRemoved || []).filter(function (x) { return x.date === d.date && x.slot === d.slot; }).map(function (x) { return x.call; }) };
+    }
+    if (action === 'session.etremove') {
+      // Demo of the server's rules: only VEs marked absent, never a protected team lead.
+      demoNeed('Team Lead');
+      db.etRemoved = db.etRemoved || [];
+      var q = [], sk = [];
+      [].concat(d.calls || []).forEach(function (c) {
+        var v = db.sessionVes.filter(function (x) { return x.date === d.date && x.slot === d.slot && x.call === c; })[0];
+        if (DEMO_ET_PROTECTED.indexOf(c) >= 0) sk.push(c + ' is a team lead and stays on ExamTools');
+        else if (!v || !v.absent) sk.push(c + ' is not marked absent');
+        else { db.etRemoved.push({ date: d.date, slot: d.slot, call: c }); q.push(c); }
+      });
+      demoSave(db); return { ok: true, queued: q, skipped: sk };
     }
     if (action === 'session.addve') {
       demoNeed('Team Lead');
@@ -1955,8 +1970,17 @@
     b.disabled = true;
     call('results.verify', { id: id, undo: b.hasAttribute('data-unverify') }).then(function (res) {
       // On the first Verify the server posts the line to Telegram and fills the sheets; say what it did.
+      var vr = board.filter(function (x) { return x.id === id; })[0];
       return loadBoard().then(function () {
-        if (res && res.published && res.published.length) say($('vp-board-sync'), 'Verified. ' + res.published.join('. ') + '.', 'ok');
+        var msg = res && res.published && res.published.length ? 'Verified. ' + res.published.join('. ') + '.' : '';
+        if (!vr || !vr.slot || b.hasAttribute('data-unverify')) { if (msg) say($('vp-board-sync'), msg, 'ok'); return; }
+        // FR-05: before the session is submitted, name anyone marked absent who is still on ExamTools.
+        return call('session.roster', { date: vr.date || $('vp-board-date').value, slot: vr.slot }).then(function (rr) {
+          var left = etLeftover(rr.examtools, rr.ves || [], rr.etProtected || [], rr.etPending || []);
+          if (left.length) msg += (msg ? ' ' : '') + 'Still on the ' + vr.slot + ' ExamTools session though marked absent: ' + left.join(', ') +
+            '. Remove them under VEs in This Session before the session is submitted.';
+          if (msg) say($('vp-board-sync'), msg, left.length ? 'error' : 'ok');
+        }, function () { if (msg) say($('vp-board-sync'), msg, 'ok'); });
       });
     })
       .catch(function (err) { b.disabled = false; say($('vp-board-sync'), err.message, 'error'); });
@@ -1991,7 +2015,7 @@
       roster = all.filter(function (v) { return !v.absent; });
       $('vp-svs-count').textContent = roster.length || '';
       var admin = rank(me.role) >= 2;
-      renderEtCheck(res.examtools, all);
+      renderEtCheck(res.examtools, all, res.etProtected || [], res.etPending || []);
       body.innerHTML = all.length ? all.map(function (v) {
         return '<tr><td data-label="Call sign" class="call">' + esc(v.call) + '</td>' +
           '<td data-label="Name">' + esc(v.name || '') + '</td>' +
@@ -2025,8 +2049,19 @@
     }).catch(function (err) { say(st, err.message, 'error'); });
   });
   /** FR-03: who ExamTools lists on this session against who is checked in here. The portal only reads ExamTools. */
-  function renderEtCheck(et, all) {
+  /**
+   * FR-05: VEs marked absent here who are still on the ExamTools session, less
+   * protected team leads and removals already waiting for the bot.
+   */
+  function etLeftover(et, all, prot, pend) {
+    if (!et) return [];
+    return all.filter(function (v) {
+      return v.absent && et.calls.indexOf(v.call) >= 0 && prot.indexOf(v.call) < 0 && pend.indexOf(v.call) < 0;
+    }).map(function (v) { return v.call; });
+  }
+  function renderEtCheck(et, all, prot, pend) {
     var box = $('vp-etcheck'); if (!box) return;
+    prot = prot || []; pend = pend || [];
     if (!et) {
       box.hidden = false;
       box.innerHTML = '<p class="dash-hint">' + (boardSession() === 'SP' ? 'Specials have no MAIN ExamTools session to compare with.'
@@ -2036,17 +2071,21 @@
     var here = {}, etSet = {};
     all.forEach(function (v) { here[v.call] = v; });
     et.calls.forEach(function (c) { etSet[c] = 1; });
-    var notHere = et.calls.filter(function (c) { return !here[c]; });
+    // Team leads the sessions are built around stay on ExamTools by design: not a mismatch.
+    var leads = et.calls.filter(function (c) { return prot.indexOf(c) >= 0 && (!here[c] || here[c].absent); });
+    var notHere = et.calls.filter(function (c) { return !here[c] && prot.indexOf(c) < 0; });
     var notEt = all.filter(function (v) { return !v.absent && !etSet[v.call]; }).map(function (v) { return v.call; });
-    var absentInEt = all.filter(function (v) { return v.absent && etSet[v.call]; }).map(function (v) { return v.call; });
+    var absentInEt = all.filter(function (v) { return v.absent && etSet[v.call] && prot.indexOf(v.call) < 0; }).map(function (v) { return v.call; });
+    var canRemove = absentInEt.filter(function (c) { return pend.indexOf(c) < 0; });
     var btns = function (c) {
       return ' <button type="button" class="btn" data-attend="' + esc(c) + '" data-state="present">Check In</button>' +
         ' <button type="button" class="btn" data-attend="' + esc(c) + '" data-state="absent">Mark Absent</button>';
     };
     var when = et.updated ? ' <span class="dash-tag">ExamTools read ' + esc(utcTime(et.updated)) + 'Z</span>' : '';
+    var leadNote = leads.length ? '<p class="dash-hint">Team leads kept on the ExamTools session: ' + leads.map(esc).join(', ') + '.</p>' : '';
     box.hidden = false;
     if (!notHere.length && !notEt.length && !absentInEt.length) {
-      box.innerHTML = '<p class="dash-hint">' + pill('Matches ExamTools', 'verified') + ' ' + et.calls.length + ' VEs on the ExamTools session.' + when + '</p>';
+      box.innerHTML = '<p class="dash-hint">' + pill('Matches ExamTools', 'verified') + ' ' + et.calls.length + ' VEs on the ExamTools session.' + when + '</p>' + leadNote;
       return;
     }
     box.innerHTML = '<p class="vp-etcheck__h">' + pill('Roster mismatch', 'soon') + ' ExamTools lists ' + et.calls.length + ', ' + roster.length + ' checked in here.' + when + '</p>' +
@@ -2054,9 +2093,35 @@
         notHere.map(function (c) { return '<li><span class="call">' + esc(c) + '</span>' + btns(c) + '</li>'; }).join('') + '</ul>' : '') +
       (notEt.length ? '<p><strong>Checked in here, not on the ExamTools session:</strong> ' + notEt.map(esc).join(', ') +
         '. Use /addve to add them in ExamTools.</p>' : '') +
-      (absentInEt.length ? '<p><strong>Marked absent here, still on the ExamTools session:</strong> ' + absentInEt.map(esc).join(', ') +
-        '. The portal does not change ExamTools; remove them there by hand if needed.</p>' : '');
+      (absentInEt.length ? '<p><strong>Marked absent here, still on the ExamTools session:</strong></p><ul class="vp-etcheck__list">' +
+        absentInEt.map(function (c) {
+          return '<li><span class="call">' + esc(c) + '</span> ' + (pend.indexOf(c) >= 0
+            ? '<span class="dash-tag">Removal requested</span>'
+            : '<button type="button" class="btn" data-etremove="' + esc(c) + '">Remove from ExamTools</button>') + '</li>';
+        }).join('') + '</ul>' +
+        (canRemove.length > 1 ? '<p><button type="button" class="btn" data-etremove-all="' + esc(canRemove.join(' ')) + '">Remove All Absent from ExamTools</button></p>' : '') : '') +
+      leadNote;
   }
+  /** FR-05: ask the bot to run /removeve for VEs marked absent; it reports in the admin channel. */
+  function etRemove(calls) {
+    var st = $('vp-svs-status'), slot = boardSession(), list = calls.join(', ');
+    return ask('Remove ' + list + ' from ExamTools?',
+      '<p>The bot takes ' + esc(list) + ' off the ' + esc(slot) + ' session in ExamTools and reports it in the admin channel. Use this only for VEs who are not at this session.</p>',
+      'Remove from ExamTools').then(function (ok) {
+      if (!ok) return loadRoster();
+      return call('session.etremove', { date: $('vp-board-date').value, slot: slot, calls: calls }).then(function (res) {
+        var q = res.queued || [], sk = res.skipped || [];
+        say(st, (q.length ? 'Asked the bot to remove ' + q.join(', ') + ' from ExamTools. It reports in the admin channel within a minute.' : 'Nothing was sent.') +
+          (sk.length ? ' Not sent: ' + sk.join('; ') + '.' : ''), q.length ? 'ok' : 'error');
+        return loadRoster();
+      }).catch(function (err) { say(st, err.message, 'error'); return loadRoster(); });
+    });
+  }
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest('[data-etremove], [data-etremove-all]'); if (!b) return;
+    b.disabled = true;
+    etRemove((b.getAttribute('data-etremove') || b.getAttribute('data-etremove-all')).split(' ').filter(Boolean));
+  });
   /** FR-02: present or absent, in the portal only. */
   function attend(c, state) {
     var st = $('vp-svs-status');
