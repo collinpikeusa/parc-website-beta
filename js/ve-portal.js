@@ -463,16 +463,27 @@
     return Object.keys(seen).length;
   }
   /** Bookings with what VEs need to see: who has the applicant and how far along. No scores. */
-  function withStatus(bookings, results) {
+  function withStatus(bookings, results, crew) {
+    // As the server: TIME and READ from the functions recorded on each exam.
+    var jobs = {};
+    (crew || []).forEach(function (x) {
+      var ev = x.events || [];
+      if (!x.bookingId || (ev.length && !ev[ev.length - 1].back)) return;
+      funcList(x.func).forEach(function (f) {
+        if (f === 'TIME' || f === 'READ') { var j = jobs[x.bookingId] = jobs[x.bookingId] || {}; (j[f] = j[f] || []).push(x.call); }
+      });
+    });
+    var used = function (x) { return x.status !== 'In progress' || (x.run && (x.run.acc > 0 || x.run.since)) ? 1 : 0; };
     return bookings.map(function (b) {
       var r = results.filter(function (x) {
         if (x.status === 'Reset') return false;   // an Admin reset it: as if never run
         return x.bookingId ? x.bookingId === b.id : x.date === b.date && normName(x.applicant) === normName(b.name);
-      }).sort(function (a, c) { return a.started < c.started ? 1 : -1; })[0];
+      }).sort(function (a, c) { return (used(c) - used(a)) || (a.started < c.started ? 1 : -1); })[0];
       if (b.resched) return Object.assign({}, b, { status: 'Rescheduled', frn: undefined, pin: undefined, phone: undefined, email: undefined, sq: '', age: null });
       var o = Object.assign({}, b, r ? { status: r.status === 'In progress' ? 'In progress' : 'Done', ve: r.ve,
         run: r.status === 'In progress' ? (r.run || { acc: 0, since: new Date(r.started).getTime() }) : null } : { status: 'Waiting' });
       if (!o.sq && r && r.sq) { o.sq = r.sq; o.sqBy = r.ve; }
+      o.jobs = jobs[b.id] || null;
       return o;
     }).sort(function (a, c) { return a.start < c.start ? -1 : 1; });
   }
@@ -513,7 +524,7 @@
     }
     if (action === 'schedule.list') {
       var lead = rank(me.role) >= 1, from = d.from || d.date, to = d.to || d.date;
-      var list = withStatus(db.bookings.filter(function (b) { return b.date >= from && b.date <= to; }), db.results);
+      var list = withStatus(db.bookings.filter(function (b) { return b.date >= from && b.date <= to; }), db.results, db.crew);
       (db.repl || []).forEach(function (x) {
         if (x.status === 'Canceled' || x.date < from || x.date > to) return;
         if (db.bookings.some(function (b) { return b.replId === x.id; })) return;
@@ -1702,7 +1713,7 @@
         ? ' <span class="vp-live" data-mine="' + (isMine ? 1 : 0) + '" data-acc="' + (b.run ? Math.round(b.run.acc || 0) : 0) + '" data-since="' + (b.run && b.run.since ? b.run.since : '') + '">' +
           '<span class="vp-live__dot" aria-hidden="true"></span><span class="vp-live__t mono">' + fmtDur(isMine ? swElapsed() : liveSec(b.run)) + '</span><span class="vp-live__s"></span></span>'
         : '';
-      var st = b.status === 'In progress' ? pill((b.ve === (me && me.call) ? 'You' : b.ve) + ' testing', 'progress') + live
+      var st = b.status === 'In progress' ? pill(testingLabel(b), 'progress') + live
         : b.status === 'Done' ? pill('Done · ' + b.ve, 'verified')
         : b.status === 'Pending' ? pill('Waiting for sign-up', 'pending')
         : (ts === 'due' ? pill('Not started in portal', 'fail')
@@ -1716,6 +1727,8 @@
         '<td data-label="Applicant"><span class="vp-name">' + esc(b.name) + '</span> ' + (isYouth(b.age) ? '<span class="vp-youth">YOUTH</span>' : '') +
           (b.replacement ? ' <span class="vp-repltag">REPLACEMENT</span>' : '') +
           (b.status === 'In progress' ? ' <span class="vp-mini-status">' + esc(b.ve === (me && me.call) ? 'you' : b.ve) + '</span>' : '') +
+          // Booked on Calendly under another name than ExamTools has (owner, 2026-12-09).
+          (b.bookedAs ? '<span class="vp-sub vp-booked">Booked as ' + esc(b.bookedAs) + '</span>' : '') +
           '<span class="vp-sub">' + [b.callsign ? '<span class="mono">' + esc(b.callsign) + '</span>' : 'No call sign', esc(where)].filter(Boolean).join(' · ') + '</span></td>' +
         '<td data-label="Exam">' + (b.exams.length ? examBadges(b.exams) : '<span class="dash-tag">—</span>') + '</td>' +
         '<td data-label="FRN · PIN" class="mono vp-col-x">' + (b.frn === undefined && b.pin === undefined && !b.replacement
@@ -2163,6 +2176,17 @@
     if (r.status === 'Scheduled' && Date.now() - new Date(r.scheduled).getTime() > 15 * 60000) f.push('Not started');
     if (!r.applicant) f.push('No name');
     return f;
+  }
+  /**
+   * Who has an exam in progress: "TIME AI1U · READ WV2P" from the functions recorded on it
+   * (owner, 2026-12-09), or "AI1U testing" when no one has recorded TIME or READ.
+   */
+  function testingLabel(b) {
+    var who = function (c) { return c === (me && me.call) ? 'You' : c; };
+    var j = b.jobs || {};
+    var parts = ['TIME', 'READ'].filter(function (f) { return j[f] && j[f].length; })
+      .map(function (f) { return f + ' ' + j[f].map(who).join('/'); });
+    return parts.length ? parts.join(' · ') : who(b.ve) + ' testing';
   }
   function pill(text, kind) { return '<span class="vp-pill vp-pill--' + kind + '">' + esc(text) + '</span>'; }
 
