@@ -229,6 +229,16 @@
   };
   var LS = window.localStorage, SS = window.sessionStorage;
   var settings = store.get(LS, 'vp-settings', { telegram: '', zoom: '', size: 'normal', remember: true });
+  /**
+   * Save only these settings over what is stored now. Each tab holds its own copy, and
+   * writing the whole copy let an older tab put back a zone chosen in another (W3VF, 2026-12-09).
+   */
+  function saveSettings(keys) {
+    var cur = store.get(LS, 'vp-settings', null);
+    if (!cur) { store.set(LS, 'vp-settings', settings); return; }   // nothing stored yet: all of them, defaults included
+    keys.forEach(function (k) { cur[k] = settings[k]; });
+    store.set(LS, 'vp-settings', cur);
+  }
   function wsArea() { return settings.remember ? LS : SS; }
 
   /* ===================================================== Activity Log (shared) */
@@ -897,6 +907,7 @@
       if (settings.remember) store.set(LS, 'vp-token', token);
       $('vp-pin').value = '';
       showSignedIn();
+      if (!settings.keepSession) sessionDefaults();
     }).catch(function (err) { say($('vp-signin-status'), err.message, 'error'); });
   });
   $('vp-signout').addEventListener('click', function () { logEvent('signout', 'Signed out', ''); signOut(); });
@@ -1454,6 +1465,24 @@
     if (checkedIn()) checkIn(true);
   }
   el.myRoom.addEventListener('change', onMyFunc);
+  /*
+   * Keep My Session Settings (owner, 2026-12-09): ticked, a sign-in keeps the room, function
+   * and screen last used; clear (the default), every sign-in starts at RM0, VELP and the
+   * screen that matches it, Standard. Kept per browser, beside Check In.
+   */
+  $('vp-checkin').parentNode.insertAdjacentHTML('beforeend', '<label class="dash-check vp-keep-session">' +
+    '<input type="checkbox" id="vp-keep-session"> Keep my session settings</label>');
+  $('vp-keep-session').checked = !!settings.keepSession;
+  $('vp-keep-session').addEventListener('change', function (e) {
+    settings.keepSession = e.currentTarget.checked; saveSettings(['keepSession']);
+    logEvent('keep-session', settings.keepSession ? 'Keeps session settings' : 'Session settings reset at sign-in', '');
+  });
+  function sessionDefaults() {
+    el.myRoom.value = 'RM0';
+    myPick.set('VELP');
+    $('vp-layout').value = ''; ws.layout = '';
+    onMyFunc();
+  }
   if (checkedIn()) { $('vp-checkin').textContent = 'Update'; say($('vp-checkin-status'), '✓ Checked in', 'ok'); }
 
   /* The screen follows the VE's function: TIME, READ, or everyone else. */
@@ -1990,7 +2019,7 @@
       if (etFrame.getAttribute('src') !== etUrl()) etFrame.setAttribute('src', etUrl());
       if (!quiet) etPane.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
     }
-    if (settings.etOn !== on) { settings.etOn = on; store.set(LS, 'vp-settings', settings); }
+    if (settings.etOn !== on) { settings.etOn = on; saveSettings(['etOn']); }
     if (!quiet) logEvent('examtools', on ? 'Added ExamTools pane' : 'Removed ExamTools pane', etUrl());
   }
   $('vp-et-toggle').addEventListener('click', function () { etShow(etPane.hidden); });
@@ -2066,7 +2095,7 @@
     var etChanged = (settings.etUrl || '') !== (/^https:\/\//i.test(et) ? et : '');
     settings.etUrl = /^https:\/\//i.test(et) ? et : '';
     if (etChanged && !etPane.hidden) etShow(true, true);
-    store.set(LS, 'vp-settings', settings);
+    saveSettings(['telegram', 'zoom', 'size', 'remember', 'tz', 'etUrl']);
     tick();
     if (settings.zoom) zoomA.href = settings.zoom;
     document.documentElement.setAttribute('data-dash-size', settings.size);
