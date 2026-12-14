@@ -52,11 +52,12 @@
      Central time; the rules are listed there. */
   var SESSIONS = [
     ['GM', 'Morning'], ['MB', 'Midday'], ['TW', 'Evening (Tue/Wed)'], ['SS', 'Weekend (Sat AM, Sun PM)'],
-    ['LN', 'Late Night'], ['WN', 'Very Late Night'], ['VC', 'Vampire Crew'], ['XS', 'Special']
+    ['LN', 'Late Night'], ['WN', 'Very Late Night'], ['VC', 'Vampire Crew'], ['XP', 'Special']
   ];
-  /* Codes retired on 2026-12-11: MJ and MK are now MB, and SP (Special) is now XS.
-     Older records and saved settings are read as the new code. */
-  var SESSION_ALIAS = { MJ: 'MB', MK: 'MB', SP: 'XS', XP: 'XS' };   // XP: the Dec 13 preview's name for Special
+  /* Retired codes: MJ and MK are MB (2026-12-11); Special is XP (2026-12-13),
+     was XS from 2026-12-11 and SP before. Older records and saved settings are
+     read as the new code. */
+  var SESSION_ALIAS = { MJ: 'MB', MK: 'MB', SP: 'XP', XS: 'XP' };
   function slotCode(code) { return SESSION_ALIAS[code] || code || ''; }
   /* SQ: how the applicant found PARC. Alphabetical, Other last; Other's code is
      whatever the VE types, stored as "OTHER:<text>". */
@@ -181,7 +182,7 @@
    *    5:00-6:59 PM  TW  Tuesday and Wednesday  |  SS Sunday
    *    7:00-8:59 PM  LN  Late Night, every day
    *   11:00-11:59 PM WN  Very Late Night, every day
-   *   any other time XS  Special (formerly SP)
+   *   any other time XP  Special (formerly XS, and SP before that)
    */
   function sessionFor(d) {
     var c = centralParts(d), m = c.mins;
@@ -192,11 +193,11 @@
     if (m >= 1020 && m < 1140) {
       if (c.dow === 2 || c.dow === 3) return 'TW';
       if (c.dow === 0) return 'SS';
-      return 'XS';
+      return 'XP';
     }
     if (m >= 1140 && m < 1260) return 'LN';
     if (m >= 1380) return 'WN';
-    return 'XS';
+    return 'XP';
   }
   function defaultSlot() { return sessionFor(new Date()); }
   /** A Date for a wall-clock time in Central on a YYYY-MM-DD day. */
@@ -668,7 +669,7 @@
         var keys = {};
         db.bookings.forEach(function (b) { if (b.date === d.date && b.session === d.slot) keys[b.id] = 1; });
         return Object.assign({ name: veName(x.call), exams: db.crew.filter(function (c) { return c.call === x.call && keys[c.key]; }).length }, x);
-      }), examtools: d.slot === 'XS' ? null : {
+      }), examtools: d.slot === 'XP' ? null : {
         // Demo: two VEs on the ExamTools session who never checked in, plus everyone who did.
         calls: db.sessionVes.filter(function (x) { return x.date === d.date && x.slot === d.slot; }).map(function (x) { return x.call; }).slice(1).concat(['KD0XAE', 'KD0XAJ']),
         updated: new Date().toISOString(), session: 'demo' }, etProtected: DEMO_ET_PROTECTED,
@@ -4037,7 +4038,7 @@
     prot = prot || []; pend = pend || [];
     if (!et) {
       box.hidden = false;
-      box.innerHTML = '<p class="dash-hint">' + (boardSession() === 'XS' ? 'Specials have no MAIN ExamTools session to compare with.'
+      box.innerHTML = '<p class="dash-hint">' + (boardSession() === 'XP' ? 'Specials have no MAIN ExamTools session to compare with.'
         : 'No ExamTools reading for this session yet. The bot reads today\'s MAIN sessions every 5 minutes.') + '</p>';
       return;
     }

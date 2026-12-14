@@ -790,7 +790,7 @@ tr.is-setup > td:first-child { box-shadow: inset 4px 0 0 var(--au-orange), inset
 @keyframes ready-btn { 0% { background: #FFF200; } 50% { background: #FFB800; } }
 .dash .vp-ready:disabled { background: var(--surface-2, #ECEFF1); border: 2px dashed var(--line-2); color: var(--ink-2); opacity: 1; }
 
-/* The applicant's session code (GM, MB, TW, SS, LN, WN, VC, XS), carried with the
+/* The applicant's session code (GM, MB, TW, SS, LN, WN, VC, XP), carried with the
    applicant on Session Applicants, the Applicant Tracker and the Setup chips. */
 /* Filled, so it does not read as one more exam badge (KT, AG, AE) beside it. */
 .vp-sess { display: inline-block; padding: 0 .35em; border: 1px solid var(--ink); border-radius: var(--radius-sm);
