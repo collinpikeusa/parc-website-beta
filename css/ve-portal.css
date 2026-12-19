@@ -246,6 +246,9 @@
   background: var(--surface); border: 1px solid var(--line); border-left: 4px solid var(--parc-red); border-radius: var(--radius);
 }
 .vp-mysession .dash-label { margin-top: 0; }
+/* My session function (owner, 2026-12-19: "way too wide, half the size"). Its longest choice made it
+   about 540 px; the list still shows every name in full when it opens. */
+.vp-mysession #vp-my-func { width: 17rem; max-width: 100%; }
 .vp-mysession__end { margin-left: auto; display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
 
 /* The four panels go into four places (s1-s4); the VE's function picks the
@@ -816,6 +819,10 @@ tr.is-setup > td:first-child { box-shadow: inset 4px 0 0 var(--au-orange), inset
 .dash .vp-sa { background: #ECEFF1; border: 2px solid #90A4AE; color: #37474F; font-weight: 800; }
 .dash .vp-sa.is-on, .dash .vp-sa[aria-pressed="true"] { background: #C8102E; border-color: #8B0A1F; color: #fff; }
 .dash .vp-sa:disabled.is-on { opacity: 1; cursor: not-allowed; }
+/* Silence Alarms (owner, 2026-12-19): one switch for every alarm on this computer. Red while it is on,
+   so nobody forgets the sound is off. ID selectors, so no .dash .btn rule can turn it white on white. */
+.dash #vp-sa-silence, .vp-lock #vp-lock-quiet { font-weight: 800; }
+.dash #vp-sa-silence[aria-pressed="true"], .vp-lock #vp-lock-quiet[aria-pressed="true"] { background: #C8102E; border-color: #8B0A1F; color: #fff; }
 .vp-sa-alert { position: sticky; top: 0; z-index: 51; margin: 0 0 var(--sp-2); padding: var(--sp-2) var(--sp-3); border-radius: var(--radius-sm);
   background: #C8102E; color: #fff; font-weight: 700; animation: sa-flash 1s steps(1, end) infinite; }
 .vp-sa-alert[hidden] { display: none; }

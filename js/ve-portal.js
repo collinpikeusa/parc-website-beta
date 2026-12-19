@@ -2873,7 +2873,8 @@
   function dayLabel(ymd, long) {
     return new Date(ymd + 'T12:00:00Z').toLocaleDateString('en-US', { timeZone: 'UTC', weekday: long ? 'long' : 'short', month: 'short', day: 'numeric' });
   }
-  function loadSchedule() {
+  function loadSchedule(tries) {
+    tries = +tries || 0;   // a click handler may pass an event here
     var sync = $('vp-sched-sync');
     var range = weekOpen ? weekOf(el.date.value) : [el.date.value, el.date.value];
     // The Setup layout's ASET list runs one day into the future (owner, 2026-12-17).
@@ -2882,7 +2883,12 @@
       ? 'Week of ' + dayLabel(range[0]) + ' – ' + dayLabel(range[1]) + '. Scroll through every session.'
       : dayLabel(el.date.value, true) + '. Scroll through every session today.';
     var asked = Date.now();
-    return call('schedule.list', { from: range[0], to: range[1], slot: el.slot.value, roomsDate: el.date.value }).then(function (res) {
+    return call('schedule.list', { from: range[0], to: range[1], slot: el.slot.value, roomsDate: el.date.value, canWait: 1, tries: tries }).then(function (res) {
+      // The server builds one answer per change for every screen (2026-12-19). While another screen's
+      // request is building it, this one is told busy: ask again in a moment (after 5 tries it builds it).
+      if (res && res.busy) {
+        return new Promise(function (ok) { setTimeout(ok, 700 + Math.floor(Math.random() * 900)); }).then(function () { return loadSchedule(tries + 1); });
+      }
       // A refresh that left before someone changed a room brings old rooms back; keep the change
       // (owner, 2026-12-12: rooms "kept changing back" while practicing).
       var stale = asked < roomsDirtyAt || roomsPending > 0;
@@ -3641,7 +3647,7 @@
    */
   var TK_LOWEST = 0.05;
   function tkSound(kind, id, secs, level) {
-    if (!tkOn()) return;
+    if (!tkOn() || quiet()) return;
     var low = false;
     if (kind === 'siren') {
       if (settings.tkMute && tkOverlord()) return;
@@ -4151,9 +4157,7 @@
     setToggle(b, on); b.classList.toggle('is-on', on);
     b.disabled = z;
     b.title = z ? 'ZOOM: the Session Alarm stays on' : 'Loud alarm ' + SA_WARN + ' minutes before an exam session starts, and a bell at the join time';
-    var s = $('vp-sa-silence');
-    s.disabled = !saActive || (z && saActive.low);
-    s.title = !saActive ? 'No alarm is sounding' : z ? 'ZOOM: turns the alarm down to its lowest level (it keeps sounding)' : 'Stop the alarm that is sounding';
+    quietRender();   // Silence Alarms is its own switch now (2026-12-19)
   }
   /** Today's sessions that have exams booked: session code -> first exam time. */
   function saSessions() {
@@ -4209,6 +4213,7 @@
   }
   /** warn: loud two-tone alarm, then the spoken announcement. join: a bell, three strikes. test: one strike. */
   function saPlay(kind) {
+    if (quiet()) return;
     if (!tkAudio || tkAudio.state !== 'running') { $('vp-tk-unlock2').hidden = false; return; }
     var a = tkAudio, t0 = a.currentTime, low = !!(saActive && saActive.low);
     if (kind === 'warn') {
@@ -4219,7 +4224,7 @@
       o.start(t0); o.stop(t0 + 3.05);
       tkPlaying['session'] = o;
       setTimeout(function () {
-        if (!saActive) return;
+        if (!saActive || quiet()) return;
         try {
           var u = new SpeechSynthesisUtterance('PARC Exam Session starting soon');
           u.rate = 0.95; u.volume = saActive.low ? 0.15 : 1; window.speechSynthesis.speak(u);
@@ -4257,8 +4262,42 @@
     logEvent('alarm', 'Silenced the Session Alarm', sessionLabel(saActive.slot));
     saStop();
   }
-  if ($('vp-sa-silence')) $('vp-sa-silence').addEventListener('click', saSilence);
   document.addEventListener('click', function (e) { if (e.target.closest('[data-sa-silence]')) saSilence(); });
+
+  /* ================================================ Silence Alarms */
+  // Owner, 2026-12-19: "We need to be able to silence alarms." One switch, for every role: it stops
+  // whatever is sounding on this computer and keeps every alarm silent, the Observation siren and a
+  // ZOOM VE's Session Alarm included, until it is pressed again. The flashing and the banners stay.
+  // It is kept per computer, and is on the lock screen too, where the alarms keep going.
+  function quiet() { return !!settings.quiet; }
+  function quietRender() {
+    [$('vp-sa-silence'), $('vp-lock-quiet')].forEach(function (b) {
+      if (!b) return;
+      b.disabled = false;
+      setToggle(b, quiet());
+      b.classList.add('vp-quiet');
+      b.textContent = quiet() ? 'Alarms Silenced' : 'Silence Alarms';
+      b.title = quiet() ? 'Every alarm on this computer is silent; the flashing stays. Press to turn the sound back on.'
+        : 'Stop every alarm sounding on this computer, and keep them silent until this is pressed again';
+    });
+  }
+  function quietToggle() {
+    settings.quiet = !settings.quiet; saveSettings(['quiet']);
+    if (settings.quiet) {
+      tkHush();
+      try { window.speechSynthesis && window.speechSynthesis.cancel(); } catch (e) {}
+      if (saActive) saStop();
+    }
+    quietRender();
+    logEvent('alarm', settings.quiet ? 'Silenced every alarm on this computer' : 'Turned the alarm sounds back on', '');
+  }
+  if ($('vp-lock') && !$('vp-lock-quiet')) {
+    var lockRow = $('vp-lock').querySelector('.dash-row');
+    if (lockRow) { var lq = document.createElement('button'); lq.type = 'button'; lq.className = 'btn vp-quiet'; lq.id = 'vp-lock-quiet'; lockRow.appendChild(lq); }
+  }
+  if ($('vp-sa-silence')) $('vp-sa-silence').addEventListener('click', quietToggle);
+  if ($('vp-lock-quiet')) $('vp-lock-quiet').addEventListener('click', quietToggle);
+  quietRender();
 
   /** Under Save + Copy: which Telegram circle the result goes to. */
   function renderPostTo() {
@@ -4608,10 +4647,14 @@
   function pulseRefresh() {
     if (pulseLoading) { pulseAgain = true; return; }
     pulseLoading = true;
-    Promise.resolve(loadSchedule()).catch(function () {}).then(function () {
-      pulseLoading = false;
-      if (pulseAgain) { pulseAgain = false; pulseRefresh(); }
-    });
+    // Up to 0.7 s at random (2026-12-19): every screen woken by the same change used to ask in the
+    // same instant, and the server answered them one after another while MOVE and SET waited.
+    setTimeout(function () {
+      Promise.resolve(loadSchedule()).catch(function () {}).then(function () {
+        pulseLoading = false;
+        if (pulseAgain) { pulseAgain = false; pulseRefresh(); }
+      });
+    }, Math.floor(Math.random() * 700));
   }
   function pulse() {
     if (!me || pulseBusy || document.visibilityState === 'hidden') return;
