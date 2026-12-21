@@ -2241,6 +2241,7 @@
     // edit replaces it in the outbox, so the post is never lost.
     if (outbox.some(function (r) { return r.id === rec.id && r.post; }) && rec.status === 'Reported') rec.post = true;
     outbox = outbox.filter(function (r) { return r.id !== rec.id; });
+    rec._q = Date.now();   // when it was queued: a result that waited too long is saved but not posted (flush)
     outbox.push(rec);
     store.set(LS, 'vp-outbox', outbox);
     flush();
@@ -2276,7 +2277,14 @@
     flushing = true; flushAt = Date.now();
     say(el.sync, 'Sending to the Team Lead…');
     var rec = outbox[0];
-    (rec.drop ? call('results.drop', { id: rec.id }) : call('results.upsert', { rec: rec })).then(function (res) {
+    /*
+     * Late results (2026-12-21): screens held results for up to two days behind a refused record, and the
+     * VEs posted them in the chat by hand. A result queued over an hour ago (or before this version, with
+     * no queue time) is saved on the exam record but not posted to the session chat.
+     */
+    var send = Object.assign({}, rec), late = !!send.post && !(rec._q && Date.now() - rec._q < 3600000);
+    delete send._q; delete send._fails; if (late) send.post = false;
+    (rec.drop ? call('results.drop', { id: rec.id }) : call('results.upsert', { rec: send })).then(function (res) {
       if (res && res.noted) {
         // Not the official timer: the server put this time in the applicant's Exam Notes instead (owner, 2026-12-15).
         ws.times = (ws.times || []).filter(function (t) { return t.id !== rec.id; }); if (ws.meta) ws.meta.times = ws.times.slice();
@@ -2291,6 +2299,7 @@
       if (outbox.length) flush();
       else say(el.sync, rec.drop ? '' : rec.status === 'In progress' ? '✓ Team Lead sees: in progress'
         : '✓ Reported to the Team Lead' + (res && res.posted ? ' · ' + res.posted : ''), rec.drop ? '' : 'ok');
+      if (late && rec.status === 'Reported' && !(res && res.noted)) say(el.sync, '✓ Saved for ' + (rec.applicant || 'the applicant') + '. It was sent late, so it was not posted to the session chat.', 'ok');
       if (!outbox.length) heldSay();   // anything set aside stays in view
       if (!$('panel-session').hidden) loadSchedule();
     }).catch(function (err) {
@@ -2306,6 +2315,13 @@
         say(el.sync, err.message, 'error');
         if (outbox.length) flush();
         if (!$('panel-session').hidden) loadSchedule();
+        return;
+      }
+      // A refused "remove the unstarted record" means the record was started or completed after all (a Team
+      // Lead's Complete, for one): leaving it is right. On Dec 19 one of these held a VE's results for two days.
+      if (rec.drop && !passing(err)) {
+        outbox = outbox.filter(function (r) { return r !== rec; }); store.set(LS, 'vp-outbox', outbox);
+        if (outbox.length) flush(); else { say(el.sync, '', ''); heldSay(); }
         return;
       }
       if (!passing(err)) {
