@@ -3593,12 +3593,16 @@
     if (asetOn()) { asetSu = b.id; asetPlaceSetup(); }
     $('vp-su-empty').hidden = true; $('vp-su-form').hidden = false;
     suFill(b); suWas(); renderSchedule();
-    if (asetOn()) asetScrollTo(b.id);
+    // Overlord Layout (owner, 2026-12-21): Setup is already on screen beside Session Applicants, so choosing
+    // Setup only fills it; nothing scrolls, neither the page nor ASET (each pick used to nudge the page).
+    var still = olStill();
+    if (asetOn() && !still) asetScrollTo(b.id);
     if (!quiet) {
-      $('vp-setup').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      if (!still) $('vp-setup').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
       logEvent('setup', 'Opened Setup', b.name + ' · ' + sessionLabel(b.session) + ' ' + centralClock(b.start));
     }
   }
+  function olStill() { return !!work && work.getAttribute('data-layout') === 'main' && work.getAttribute('data-screen') === 'ol'; }   // the Overlord Layout
   function suClose() {
     suOpen = null; ws.suId = null; saveWs();
     if (asetSu) { asetSu = null; asetSuShow(false); try { asetRender(); } catch (e) {} }   // with ASET on, Close also folds it away
@@ -4710,7 +4714,7 @@
   $('vp-sched-list').addEventListener('click', function (e) {
     var btn = e.target.closest('[data-setup]'); if (!btn) return;
     var b = bookings.filter(function (x) { return x.id === btn.getAttribute('data-setup'); })[0]; if (!b) return;
-    if (suOpen && suOpen.id === b.id) { $('vp-setup').scrollIntoView({ block: 'nearest', behavior: 'smooth' }); return; }
+    if (suOpen && suOpen.id === b.id) { if (!olStill()) $('vp-setup').scrollIntoView({ block: 'nearest', behavior: 'smooth' }); return; }
     suPick(b);
   });
   }
