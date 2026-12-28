@@ -41,11 +41,10 @@
 
   var API = (main.getAttribute('data-api') || '').trim();
   /*
-   * On the alpha site only, ve-portal.html?sample=1 opens the portal on sample data, to look at new work before the
-   * live script has it (owner, 2026-12-28). It never calls the script, and what it stores has names of its own, so a
-   * VE's sign-in, settings and unsent results in the same browser are not touched.
+   * The alpha site's portal is always on sample data, to look at new work before the live script has it (owner,
+   * 2026-12-28). It never calls the script, and what it stores has names of its own. On a test computer: ?sample=1.
    */
-  var SAMPLE = /^(radiotests\.org|127\.0\.0\.1)$/.test(location.hostname) && /[?&]sample=1(&|$)/.test(location.search);
+  var SAMPLE = /(^|\.)radiotests\.org$/.test(location.hostname) || (location.hostname === '127.0.0.1' && /[?&]sample=1(&|$)/.test(location.search));
   var DEMO = !API || SAMPLE;
   // Super Admin (owner, 2026-12-15; was "Admin Plus"): every Overlord function; the Overlord keeps the highest override authority.
   var ROLES = ['VE', 'Team Lead', 'Admin', 'Super Admin', 'Overlord'];
