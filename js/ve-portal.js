@@ -1750,7 +1750,22 @@
       showSignedIn(); loginDefaults();
     }).catch(function (err) { say($('vp-signin-status'), err.message, 'error'); });
   });
-  $('vp-signout').addEventListener('click', function () { logEvent('signout', 'Signed out', ''); signOut(); });
+  /*
+   * One sign-in opens the VE pages, the portal and the team profile (js/ve-signin.js, 2027-01-01), so
+   * choosing Sign Out ends all of it, here and in the VE's other open VE pages, and this page locks.
+   * A sign-in that merely runs out does not: the script someone is reading aloud must stay on screen.
+   * On a page opened without VE sign-in (an older build) Sign Out ends the portal's sign-in only.
+   */
+  function signOutAll() {
+    var one = !DEMO && window.PARCSignIn && window.PARCSignIn.signOut, sent = null;
+    if (me) sent = call('log', { event: 'signout', what: 'Signed out', details: '' }).catch(function () {});
+    signOut();
+    if (!one) return;
+    say($('vp-signin-status'), 'Signing out…');
+    // The Activity Log entry is on its way; leave at once when it is in, or after 1.5 seconds.
+    Promise.race([sent || Promise.resolve(), new Promise(function (ok) { setTimeout(ok, 1500); })]).then(one);
+  }
+  $('vp-signout').addEventListener('click', signOutAll);
 
   $('vp-viewas-role').addEventListener('change', function () {
     var want = $('vp-viewas-role').value, was = me ? me.role : '';
@@ -2853,7 +2868,7 @@
     sessLocked = false; $('vp-lock').hidden = true; sessRender();
     logEvent('session-extend', 'Still here: added 2 hours', '');
   });
-  if ($('vp-lock-out')) $('vp-lock-out').addEventListener('click', function () { $('vp-lock').hidden = true; sessLocked = false; signOut(); });
+  if ($('vp-lock-out')) $('vp-lock-out').addEventListener('click', function () { $('vp-lock').hidden = true; sessLocked = false; signOutAll(); });
 
   /* An Admin stopped this VE's portal: pause the stopwatch and lock; alarms keep going. */
   var veStopped = null, veStops = {};
@@ -7984,7 +7999,10 @@
   if (DEMO || token) {
     call('me').then(function (res) {
       me = res.user; showSignedIn(); flush();
-      if (ws.defaultsDay !== centralDate(new Date(nowMs()))) loginDefaults();   // first visit of a new day
+      // First visit of a new day, or the first since signing in at VE Access (js/ve-signin.js).
+      var fresh = false;
+      try { fresh = !DEMO && !!LS.getItem('vp-signed-in'); if (fresh) LS.removeItem('vp-signed-in'); } catch (e) {}
+      if (fresh || ws.defaultsDay !== centralDate(new Date(nowMs()))) loginDefaults();
     })
       .catch(function (err) { if (err.code !== 'auth') showSignIn(err.message); });
   } else {
