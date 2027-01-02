@@ -784,12 +784,22 @@
     });
     if (results[1]) obs.push({ key: results[1].bookingId, call: results[1].ve, name: 'Sample VE', at: results[1].started,
       text: 'Applicant asked to adjust the camera; resolved before question 1.' });
+    // Two requests sent on the forms before the exam, and PARC's answer to the first, as the bot adds them (owner, 2027-01-02).
+    var taken = {}; results.forEach(function (r) { taken[r.bookingId] = 1; });
+    var next = bookings.filter(function (b) { return b.date === today && !taken[b.id] && !b.resched && new Date(b.start).getTime() > now; })
+      .sort(function (a, b) { return a.start < b.start ? -1 : 1; });
+    if (next[0]) obs.push({ key: next[0].id, ask: 'accommodation', call: 'FORM', name: 'Accommodation Request', at: new Date(now - 26 * 3600000).toISOString(),
+      text: 'ACCOMMODATION REQUESTED: Questions read aloud by an examiner, Additional time. Equipment: Large-print keyboard.' });
+    if (next[0]) obs.push({ key: next[0].id, ask: 'answered', call: 'KD0XAB', name: 'Accommodation Answer', at: new Date(now - 25 * 3600000).toISOString(),
+      text: 'ACCOMMODATION ANSWER: PARC can provide: Questions read aloud by an examiner; Additional time. Note: Up to 30 extra minutes.' });
+    if (next[1]) obs.push({ key: next[1].id, ask: 'multiple', call: 'FORM', name: 'Multiple Exam Request', at: new Date(now - 50 * 3600000).toISOString(),
+      text: 'MULTIPLE EXAMS REQUESTED: Technician + General. Practice scores: Technician 34 of 35, General 32 of 35. Requirements confirmed on the form.' });
     return { manifest: manifest, results: results, pageouts: pageouts, bookings: bookings, sessionVes: sessionVes, crew: crew, obs: obs,
-      seededFor: today, v: 14 };
+      seededFor: today, v: 16 };
   }
   function demoDb() {
     var db = store.get(LS, 'vp-demo-db', null);
-    if (!db || db.seededFor !== centralDate() || db.v !== 14) { db = demoSeed(); store.set(LS, 'vp-demo-db', db); }
+    if (!db || db.seededFor !== centralDate() || db.v !== 16) { db = demoSeed(); store.set(LS, 'vp-demo-db', db); }
     return db;
   }
   function demoSave(db) { store.set(LS, 'vp-demo-db', db); }
@@ -837,6 +847,7 @@
       if (!o.sq && r && r.sq) { o.sq = r.sq; o.sqBy = r.ve; }
       o.jobs = jobs[b.id] || null;
       o.notes = (obs || []).filter(function (x) { return x.key === b.id; }).length;
+      o.asked = (obs || []).filter(function (x) { return x.key === b.id && x.ask; }).map(function (x) { return x.ask; });
       // Demo realism (owner, 2026-12-17): an applicant whose time passed 20+ minutes ago and who never
       // started cannot still be Waiting. They show as No Show, Rescheduled, Cancelled or Equipment.
       var gone = !r && o.status === 'Waiting' && new Date(b.start).getTime() < Date.now() - 20 * 60000;
@@ -3203,6 +3214,20 @@
       .catch(function (err) { say(sync, err.message, 'error'); });
   });
 
+  /** Labels for what the applicant asked for on a form before the exam (owner, 2027-01-02). Each opens the Exam Notes.
+      An exam with an accommodation request is a HandiHam exam, whichever calendar it was booked on. */
+  var ASKED = { accommodation: ['HandiHam: Requested', 'Accommodation requested'], answered: ['HandiHam: Answered', 'Accommodation answered by PARC'],
+    multiple: ['Multiple Exams Requested', ''] };
+  function isHandi(b) { return (b.asked || []).indexOf('accommodation') >= 0; }
+  function askedLine(b) {
+    var has = b.asked || [], answered = has.indexOf('answered') >= 0;   // the owner's reply on Telegram; the Exam Notes say what PARC can provide
+    var c = ['accommodation', 'multiple'].filter(function (k) { return has.indexOf(k) >= 0; }).map(function (k) {
+      var t = ASKED[k === 'accommodation' && answered ? 'answered' : k];
+      return '<button type="button" class="vp-asked" data-notes="' + esc(b.id) + '" title="' + (t[1] ? t[1] + ': open' : 'Open') + ' the Exam Notes" aria-label="' +
+        t[0] + '. ' + (t[1] ? t[1] + '. ' : '') + 'Open the Exam Notes for ' + esc(b.name) + '">' + t[0] + '</button>';
+    });
+    return c.length ? '<span class="vp-sub vp-asked-line">' + c.join(' ') + '</span>' : '';
+  }
   /* Exam Notes stay open after the exam closes (owner, 2026-12-09): any VE can read and add
      them from the Notes button on Session Applicants, before, during or after the exam. */
   function notesBtn(b) {
@@ -3454,6 +3479,7 @@
         // The name as it was; it still opens the session's VEs when clicked.
         '<td data-label="Applicant"><span class="vp-name vp-name--pick" role="button" tabindex="0" data-manifest="' + esc(k) + '" title="VEs on this applicant">' + esc(shownName) + '</span> ' + (isYouth(suAge) ? '<span class="vp-youth">YOUTH</span>' : '') +
           (b.replacement ? ' <span class="vp-repltag">REPLACEMENT</span>' : '') +
+          askedLine(b) +
           pullLine +
           (b.status === 'In progress' ? ' <span class="vp-mini-status">' + esc(b.ve === (me && me.call) ? 'you' : b.ve) + '</span>' : '') +
           // Booked on Calendly under another name than ExamTools has (owner, 2026-12-09).
@@ -3860,6 +3886,7 @@
     if (typeof suLockRender === 'function') try { suLockRender(b); } catch (e) {}
     if (typeof moveRender === 'function') try { moveRender(); } catch (e) {}
     var su = suLatest(b), d = Object.assign({}, suBase(b), { origin: 'D', code: 'F', vec: 'ARRL', astatus: 'Scheduled' }, su ? su.data : {});
+    if (isHandi(b)) d.handiham = '1';
     // A finished exam starts clear: no room, no Mode, Setup Status back to F, not Testing.
     if (b.status === 'Done') { d.aroom = ''; d.aphase = ''; d.code = 'F'; if (d.astatus === 'Testing') d.astatus = 'Scheduled'; }
     SU_TEXT.forEach(function (k) { $('vp-su-' + k).value = d[k] || ''; });
@@ -6146,7 +6173,7 @@
       return '<li><strong class="vp-rec__kind">' + m[1] + '</strong><span class="vp-rec__count">' + n.toLocaleString('en-US') + '</span>' +
         // The milestones are for all years together, so one year's count has no next one.
         (year ? '' : '<span class="vp-rec__next">' + (next ? 'Next milestone: ' + next : 'All milestones reached') + '</span>') + '<span class="vp-rec__key">' + m[2] + '</span></li>';
-    }).join('') + '</ul><p class="vp-rec__key">Youth is counted from 2021. HandiHam and PARC DX are counted from December 2026, from the applicant setup card.</p>';
+    }).join('') + '</ul><p class="vp-rec__key">Youth is counted from 2021. HandiHam and PARC DX are counted from December 2026. HandiHam includes every applicant with an accommodation request.</p>';
   }
   function recRender() {
     var year = $('vp-rec-year').value, t = recTally(year), all = Object.keys(US_STATES), body = $('vp-rec-body');

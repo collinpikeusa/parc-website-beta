@@ -329,7 +329,7 @@ export const PAGES = {
   },
   'pages/Online_MultiExam.html': {
     title: 'Taking Multiple Exam Elements in One Session',
-    desc: 'Taking two or three amateur radio exam elements in one PARC session, which must be arranged by email before booking.',
+    desc: 'Taking two or three amateur radio exam elements in one PARC session, which must be requested before booking.',
     h1: 'Multiple Exams',
   },
   'pages/Online_MultiCandidate.html': {

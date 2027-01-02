@@ -660,6 +660,14 @@ tr.is-setup > td:first-child { box-shadow: inset 4px 0 0 var(--au-orange), inset
 .vp-su-chip--code { background: var(--ink); border-color: var(--ink); color: var(--surface); font-family: var(--font-mono); }
 .vp-su-chip--handi { border-color: var(--au-blue-ink); color: var(--au-blue-ink); }
 .vp-su-chip--st { border-color: var(--parc-red); color: var(--parc-red); }
+/* What the applicant asked for on a form before the exam. Opens the Exam Notes. Kept in every layout, also where
+   the other lines under the name are hidden. The long selectors are needed: the site styles every button. */
+.vp-work[data-layout="time"] .vp-list[data-size="narrow"] .vp-roster td[data-label="Applicant"] .vp-sub.vp-asked-line,
+.vp-roster td[data-label="Applicant"] .vp-sub.vp-asked-line { display: flex; flex-wrap: wrap; gap: .3rem; margin: .2rem 0; }
+.vp-roster td[data-label="Applicant"] .vp-asked { min-height: 24px; padding: .1rem .45rem; border: 1px solid #8E7BB8; border-radius: var(--radius-sm);
+  background: #3B2A5C; color: #fff; font-size: .8rem; font-weight: 700; line-height: 1.35; text-align: left; overflow-wrap: normal; cursor: pointer; }
+.vp-roster td[data-label="Applicant"] .vp-asked:hover { background: #3B2A5C; color: #fff; text-decoration: underline; }
+.vp-roster td[data-label="Applicant"] .vp-asked:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
 .vp-su-chip--note { background: #FFE58A; border-color: #C9A400; color: #000; cursor: help; }
 /* For the room that takes the applicant */
 .vp-su-alert { margin: var(--sp-2) 0; padding: var(--sp-2) var(--sp-3); border-left: 4px solid var(--au-orange); background: var(--surface-2, rgba(232,119,34,.08)); }
